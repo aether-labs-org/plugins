@@ -1,4 +1,4 @@
 ---
 type: file_exists
-path: "architecture/diagrams/topology.drawio"
+path: "architecture/diagrams/architecture.drawio"
 ---

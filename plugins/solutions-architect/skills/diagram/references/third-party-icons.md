@@ -2,20 +2,21 @@
 
 Technologies without a draw.io library are drawn with a logo **embedded** in the file, so the
 view opens and exports offline. Never write base64 yourself and never link an image URL (the
-validator rejects `image=http...`): put the slug in `sa_icon` and let the script embed it.
+validator rejects `image=http...`): put the slug in `sa_icon` and let the script embed it. Text
+fonts, layers, tooltips and tags are in `style.md`; the style below carries its text fragment.
 
 ```xml
 <object id="kafka" label="Apache Kafka (Amazon MSK)" component_id="orders-events" sa_icon="apachekafka">
-  <mxCell style="shape=image;aspect=fixed;html=1;verticalLabelPosition=bottom;verticalAlign=top;imageAspect=0;" vertex="1" parent="region">
+  <mxCell style="shape=image;aspect=fixed;html=1;verticalLabelPosition=bottom;verticalAlign=top;imageAspect=0;fontFamily=Helvetica;fontSize=12;fontColor=#232F3E;" vertex="1" parent="region">
     <mxGeometry x="480" y="120" width="48" height="48" as="geometry"/>
   </mxCell>
 </object>
 ```
 
-Then, before validating:
+Then, before validating (`architecture.drawio` is the file; a v0.3 workspace passes its per-view file):
 
 ```bash
-python3 ${CLAUDE_PLUGIN_ROOT}/scripts/embed_icons.py architecture/diagrams/<view>.drawio \
+python3 ${CLAUDE_PLUGIN_ROOT}/scripts/embed_icons.py architecture/diagrams/architecture.drawio \
   --catalog ${CLAUDE_PLUGIN_ROOT}/providers/icons/catalog.json
 ```
 
@@ -39,7 +40,7 @@ with the product name as label - do not invent a slug.
   Managed Prometheus/Grafana. Add the engine to the label ("Amazon MSK (Kafka)").
 - A self-managed product (Kafka on EKS via Strimzi, Redis on EC2) or a SaaS (Datadog,
   Confluent Cloud, Cloudflare) uses the third-party icon.
-- A SaaS sits **outside** the AWS `account` container. In the `dataflow-security` view, its
+- A SaaS sits **outside** the AWS `account` container. On the Overview page, its
   flows cross a `trust-boundary` and their labels say what leaves the account ("5 HTTPS - metrics
   and logs, no personal data").
 - A SaaS is still a manifest component (`service` "Datadog (SaaS)", `terraform` empty). The

@@ -63,4 +63,26 @@ m["stage"] = "discovery"; m["gates"] = {}
 json.dump(m, open(p, "w"))
 PY
 python3 "$v" "$tmp/manifest.json" >/dev/null; check "stage discovery is accepted" $?
+# v0.4: optional descriptive fields for the diagram footer and tooltips (spec 5.8).
+rm -rf "$tmp" && mkdir "$tmp" && cp -r "$fx/." "$tmp/"
+python3 - "$tmp/manifest.json" <<'PY'
+import json, sys
+p = sys.argv[1]; m = json.load(open(p))
+m.update({"system": "Pedidos", "owner": "Time Pedidos", "repo": "github.com/acme/orders", "version": "1.0.0"})
+m["components"][0].update({"owner": "Time Plataforma", "sla": "99,9% mensal", "runbook": "https://runbooks.example.com/alb"})
+json.dump(m, open(p, "w"))
+PY
+python3 "$v" "$tmp/manifest.json" >/dev/null; check "descriptive fields are accepted" $?
+
+python3 - "$tmp/manifest.json" <<'PY'
+import json, sys
+p = sys.argv[1]; m = json.load(open(p))
+m["owner"] = 3
+m["components"][0]["sla"] = ""
+json.dump(m, open(p, "w"))
+PY
+out="$(python3 "$v" "$tmp/manifest.json")"; rc=$?
+[ "$rc" -eq 1 ]; check "wrong field types fail" $?
+printf '%s\n' "$out" | grep -q 'owner must be a non-empty string'; check "top-level owner type reported" $?
+printf '%s\n' "$out" | grep -q 'component web-alb: sla must be a non-empty string'; check "component sla type reported" $?
 exit $fail

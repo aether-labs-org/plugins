@@ -54,6 +54,14 @@ while IFS= read -r s; do grep -qx "$s" "$p/providers/aws/aws4-allowlist.txt" || 
   < <(grep -rhoE 'mxgraph\.aws4\.[A-Za-z0-9_]+' "$p/skills" | sort -u)
 check "every AWS4 shape named in the skills is in the allowlist" $bad
 
+# Current names only: an old name (cloudwatch, group_vpc) is in the allowlist but not in the library.
+bad=0
+while IFS= read -r s; do
+  case "$s" in mxgraph.aws4.group|mxgraph.aws4.groupCenter|mxgraph.aws4.resourceIcon|mxgraph.aws4.productIcon) continue ;; esac
+  grep -q "^$s	" "$p/providers/aws/aws4-library.tsv" || { echo "    not a current AWS4 name: $s"; bad=1; }
+done < <(grep -rhoE 'mxgraph\.aws4\.[A-Za-z0-9_]+' "$p/skills" | sort -u)
+check "every AWS4 shape named in the skills is a current name (aws4-library.tsv)" $bad
+
 bad=0
 while IFS= read -r s; do grep -qx "mxgraph.kubernetes.$s" "$p/providers/kubernetes/kubernetes-allowlist.txt" || { echo "    not in kubernetes allowlist: $s"; bad=1; }; done \
   < <(grep -rhoE 'prIcon=[a-z_0-9]+' "$p/skills" | sed 's/prIcon=//' | sort -u)
@@ -76,6 +84,14 @@ for s in sorted(catalog - table): print(f"    in the catalog, not in the table: 
 sys.exit(table != catalog)
 EOF
 check "third-party icon table matches the catalog" $?
+
+# One format-detection rule, worded the same wherever a diagram is read (spec 5.1).
+rule='If diagrams/architecture.drawio exists it is the diagram; otherwise the per-view files (topology.drawio, network.drawio, dataflow-security.drawio, dr.drawio) are.'
+bad=0
+for f in skills/diagram/SKILL.md skills/architect/references/workflow.md skills/docs/SKILL.md skills/review/references/method-checks.md agents/architecture-reviewer.md; do
+  grep -qF "$rule" "$p/$f" || { echo "    detection rule missing in $f"; bad=1; }
+done
+check "the diagram format-detection rule is identical in the five files that read diagrams" $bad
 
 ! grep -rn '\.\./\.\.' "$p" --include='*.md' --include='*.json' >/dev/null; check "plugin does not escape its directory" $?
 for f in $(find "$p" -name '*.py'); do python3 -m py_compile "$f" || { echo "    $f"; fail=1; }; done

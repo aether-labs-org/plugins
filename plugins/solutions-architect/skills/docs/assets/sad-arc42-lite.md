@@ -21,16 +21,16 @@ Three to five sentences: the direction ADR (`decisions/0001-direction.md`, when 
 then the key decisions and why, each with its ADR link.
 
 ## 5. Building blocks
-![Topology](diagrams/topology.drawio.svg) - one line per component (manifest id, service, ADR).
+![Overview](diagrams/architecture.overview.svg) - one line per component (manifest id, service, ADR).
 
 ## 6. Runtime view
-![Data flow and security](diagrams/dataflow-security.drawio.svg) - the numbered flows.
+![Data flow and security](diagrams/architecture.overview.svg) - the numbered flows (Flow layer) and trust boundaries (Security layer).
 
 ## 7. Deployment and network
-![Network](diagrams/network.drawio.svg) - accounts, VPC, subnets, egress; IaC in `<iac_path>/`.
+![Network](diagrams/architecture.network.svg) - accounts, VPC, subnets, egress; IaC in `<iac_path>/`. Omit when the design has no network page.
 
 ## 8. Cross-cutting concepts
-Security and LGPD, observability, resilience and DR (![DR](diagrams/dr.drawio.svg)), tagging.
+Security and LGPD, observability, resilience and DR (![DR](diagrams/architecture.dr.svg), when the design has a DR page), tagging.
 
 ## 9. Decisions
 | ADR | Title | Status |
@@ -43,3 +43,5 @@ Link: [estimate](finops/estimate.md). Monthly list price, cost per business unit
 Link: [risks](risks.md).
 
 ## 12. Glossary
+
+<!-- A workspace with the four per-view files uses `diagrams/<view>.drawio.svg` instead (topology, dataflow-security, network, dr). -->
