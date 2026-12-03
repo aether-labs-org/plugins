@@ -181,6 +181,136 @@ def check_view(cells, view, manifest, present=None):
     return errs
 
 
+STRUCTURAL_SHAPES = {"group", "groupCenter", "resourceIcon", "productIcon"}
+GROUP_KINDS = {"account", "region", "vpc", "az", "subnet-public", "subnet-private"}
+GLOBAL_SERVICES = {f"mxgraph.aws4.{n}" for n in (
+    "cloudfront", "route_53", "identity_and_access_management", "organizations", "shield", "global_accelerator")}
+REQUIRED_LAYERS = ["1", "layer-flow", "layer-security", "layer-legend"]
+OPTIONAL_ATTRS = ("owner", "sla", "runbook")
+RTO_RPO = re.compile(r"\b(?:RTO|RPO)\b")
+TEXT_FIX = "fontFamily=Helvetica;fontSize=12;fontColor=#232F3E"
+ACTION_PREFIX = "data:action/json,"
+OLD_SUFFIX = re.compile(r"^_?\d+$")
+
+
+def style_dict(style):
+    out = {}
+    for part in style.split(";"):
+        key, sep, value = part.partition("=")
+        if sep:
+            out[key] = value
+    return out
+
+
+def load_library(path):
+    """aws4-library.tsv as {mxgraph.aws4.<name>: fill}."""
+    lib = {}
+    with open(path, encoding="utf-8") as fh:
+        for ln in fh:
+            cols = ln.rstrip("\n").split("\t")
+            if cols and cols[0]:
+                lib[cols[0]] = cols[1] if len(cols) > 1 else ""
+    return lib
+
+
+def deprecated_hint(name, library):
+    """For a name outside the current library, the first library name that is `name` plus _? and digits."""
+    if name in library:
+        return None
+    for cand in sorted(library):
+        if cand.startswith(name) and OLD_SUFFIX.match(cand[len(name):]):
+            return cand
+    return None
+
+
+def _toggle_targets(link):
+    try:
+        data = json.loads(link[len(ACTION_PREFIX):])
+    except ValueError:
+        return None
+    found = []
+    for action in data.get("actions", []) if isinstance(data, dict) else []:
+        for body in action.values() if isinstance(action, dict) else []:
+            if isinstance(body, dict):
+                for sel, kind in (("layers", "layer"), ("tags", "tag")):
+                    found += [(kind, x) for x in body.get(sel, []) if isinstance(x, str)]
+    return found
+
+
+def style_warnings(page, library):
+    """Style advice for one page. Never fails the gate."""
+    cells, warns = page.cells, []
+    kinds = {cid: c["attrs"].get("sa_kind") for cid, c in cells.items()}
+    layers = {cid for cid, c in cells.items() if c["parent"] == "0" and not c["vertex"] and not c["edge"]}
+    tags = {t for c in cells.values() for t in c["attrs"].get("tags", "").split()}
+    for cid, c in cells.items():
+        st = style_dict(c["style"])
+        kind = kinds[cid]
+        if c["vertex"]:
+            if st.get("fontFamily") != "Helvetica" or st.get("fontSize") != "12" or (
+                    kind not in GROUP_KINDS and st.get("fontColor", "").upper() != "#232F3E"):
+                warns.append(f"cell {cid}: text must be {TEXT_FIX}")
+            if kind in GROUP_KINDS and st.get("fontColor", "").upper() != "#232F3E":
+                warns.append(f"cell {cid}: group label must be fontColor=#232F3E")
+            shape = st.get("shape", "")
+            icon = st.get("resIcon") if shape == "mxgraph.aws4.resourceIcon" else shape
+            is_icon = shape.startswith("mxgraph.aws4.") and shape.rsplit(".", 1)[1] not in ("group", "groupCenter")
+            if library is not None:
+                for name in AWS4.findall(c["style"]):
+                    if name.rsplit(".", 1)[1] in STRUCTURAL_SHAPES or name in library:
+                        continue
+                    hint = deprecated_hint(name, library)
+                    warns.append(f"cell {cid}: {name} is deprecated, use {hint}" if hint
+                                 else f"cell {cid}: {name} is not in the current library")
+                want = library.get(icon or "", "")
+                if is_icon and want.startswith("#") and st.get("fillColor", "(none)").upper() != want.upper():
+                    warns.append(f"cell {cid}: {icon} fill {st.get('fillColor', '(none)')} is not its category colour {want}")
+            if shape == "mxgraph.aws4.resourceIcon" and st.get("strokeColor", "").lower() != "#ffffff":
+                warns.append(f"cell {cid}: service icon needs strokeColor=#ffffff")
+            if is_icon and (st.get("verticalLabelPosition") != "bottom" or st.get("verticalAlign") != "top"):
+                warns.append(f"cell {cid}: label must sit below the icon")
+            if icon in GLOBAL_SERVICES and "region" in [kinds.get(a) for a in ancestors(cells, cid)]:
+                warns.append(f"cell {cid}: global service {icon} must sit outside the Region")
+            if kind == "region" and "account" not in [kinds.get(a) for a in ancestors(cells, cid)]:
+                warns.append(f"cell {cid}: region is not inside the AWS Cloud container")
+            if c["attrs"].get("component_id"):
+                for attr in OPTIONAL_ATTRS:
+                    if not c["attrs"].get(attr, "").strip():
+                        warns.append(f"cell {cid}: component has no {attr}")
+        if c["edge"]:
+            etags = c["attrs"].get("tags", "").split()
+            if st.get("edgeStyle") != "orthogonalEdgeStyle" or st.get("jumpStyle") != "gap" or st.get("fontSize") != "11":
+                warns.append(f"edge {cid}: connector needs orthogonalEdgeStyle, jumpStyle=gap and fontSize=11")
+            if st.get("flowAnimation") == "1" and "main-path" not in etags:
+                warns.append(f"edge {cid}: flowAnimation only on main-path edges")
+            if "data-access" in etags and st.get("dashed") != "1":
+                warns.append(f"edge {cid}: data-access edges must be dashed")
+        link = c["attrs"].get("link", "")
+        if link.startswith(ACTION_PREFIX):
+            targets = _toggle_targets(link)
+            if targets is None:
+                warns.append(f"cell {cid}: toggle link is not valid JSON")
+            for kind_, ident in targets or []:
+                if ident not in (layers if kind_ == "layer" else tags):
+                    warns.append(f"cell {cid}: toggle link names {kind_} {ident}, which is not on this page")
+    if "legend" not in kinds.values():
+        warns.append(f"page {page.id}: no legend (sa_kind=legend)")
+    if "footer" not in kinds.values():
+        warns.append(f"page {page.id}: no footer (sa_kind=footer)")
+    warns += [f"page {page.id}: missing layer {lid}" for lid in REQUIRED_LAYERS if lid not in layers]
+    return warns
+
+
+def manifest_warnings(manifest):
+    if manifest is None:
+        return []
+    asks_dr = any(RTO_RPO.search(str(r.get("measure", ""))) for r in manifest.get("requirements", []))
+    lists_dr = any("dr" in c.get("diagrams", []) for c in manifest.get("components", []))
+    if asks_dr and len(manifest.get("regions", [])) >= 2 and not lists_dr:
+        return ["manifest: RTO/RPO recorded with more than one region but no component lists dr"]
+    return []
+
+
 PAGE_LINK = re.compile(r"^data:page/id,(.+)$")
 
 
@@ -245,14 +375,25 @@ def read_inputs(a):
     for path in a.allowlist:
         with open(path, encoding="utf-8") as fh:
             allow |= {ln.strip() for ln in fh if ln.strip()}
-    icons = manifest = None
+    icons = manifest = library = None
+    if a.library:
+        library = load_library(a.library)
     if a.icons:
         with open(a.icons, encoding="utf-8") as fh:
             icons = json.load(fh)
     if a.manifest:
         with open(a.manifest, encoding="utf-8") as fh:
             manifest = json.load(fh)
-    return allow, icons, manifest
+    return allow, icons, manifest, library
+
+
+def warning_summary(warns):
+    return f"; {len(warns)} style warning(s)" if warns else ""
+
+
+def print_warnings(warns):
+    for w in warns[:15]:
+        print(f"  warn: {w}")
 
 
 def main():
@@ -273,31 +414,40 @@ def main():
         print(f"{sid}\tcorrectness\tfail\t{a.file} is not a readable draw.io file: {exc}")
         print("  guidance: regenerate the file as draw.io XML (mxfile > diagram > mxGraphModel).")
         sys.exit(1)
-    allow, icons, manifest = read_inputs(a)
+    allow, icons, manifest, library = read_inputs(a)
     if a.view:
         cells = pages[0].cells
         errs = validate(cells, a.view, allow, manifest, icons)
+        warns = style_warnings(pages[0], library) + manifest_warnings(manifest)
         if errs:
             print(f"{sid}\tcorrectness\tfail\t{len(errs)} problem(s) in {a.file}")
             for e in errs[:15]:
                 print(f"  {e}")
+            print_warnings(warns)
             print("  guidance: fix the cells listed above in the XML; containers carry sa_kind, components carry")
             print("  component_id, and both live on an <object> wrapper around the mxCell.")
             sys.exit(1)
         n = sum(1 for c in cells.values() if c["vertex"])
-        print(f"{sid}\tcorrectness\tpass\t0 problems in {n} vertices ({a.file})")
+        print(f"{sid}\tcorrectness\tpass\t0 problems in {n} vertices ({a.file}){warning_summary(warns)}")
+        print_warnings(warns)
         sys.exit(0)
     wanted = [p.strip() for p in a.pages.split(",") if p.strip()] if a.pages else None
     rows, errs = validate_pages(pages, allow, manifest, icons, wanted)
+    warns = []
+    for page in pages:
+        if wanted is None or page.id in wanted:
+            warns += [w if w.startswith("page ") else f"page {page.id}: {w}" for w in style_warnings(page, library)]
+    warns += manifest_warnings(manifest)
     if errs:
         print(f"diagram\tcorrectness\tfail\t{len(errs)} problem(s) in {a.file}")
     else:
         k = len(wanted) if wanted is not None else len(pages)
-        print(f"diagram\tcorrectness\tpass\t0 problems in {k} page(s) ({a.file})")
+        print(f"diagram\tcorrectness\tpass\t0 problems in {k} page(s) ({a.file}){warning_summary(warns)}")
     for view_id, ok, pid, missing in rows:
         print(f"{view_id}\tcorrectness\t{'pass' if ok else 'fail'}\tpage {pid}" + (" (missing)" if missing else ""))
     for e in errs[:15]:
         print(f"  {e}")
+    print_warnings(warns)
     if errs:
         print("  guidance: fix the cells listed above; ids are unique per page, every parent, source and target must")
         print("  exist on the same page, and a page link must name a page of the file.")

@@ -170,4 +170,62 @@ vm "$tmp/zip.drawio" >/dev/null; check "compressed page is read like a plain one
 
 vm "$fx/serverless/architecture.drawio" "$fx/serverless/manifest.json" >/dev/null
 check "serverless design without a VPC passes" $?
+# Style warnings (spec 5.10): the line 1 stays pass, the warnings are listed.
+vw() { python3 "$v" "$1" --allowlist "$allow" --library "$lib" --manifest "${2:-$man}"; }
+out="$(vw "$arch")"; rc=$?
+[ "$rc" -eq 0 ] && ! printf '%s\n' "$out" | grep -q 'warn:'; check "styled architecture.drawio has no warnings" $?
+out="$(vw "$fx/serverless/architecture.drawio" "$fx/serverless/manifest.json")"; rc=$?
+[ "$rc" -eq 0 ] && ! printf '%s\n' "$out" | grep -q 'warn:'; check "styled serverless design has no warnings" $?
+
+warncase() { # name, sed expression, expected warning text
+  sed "$2" "$arch" > "$tmp/w.drawio"
+  out="$(vw "$tmp/w.drawio")"; rc=$?
+  [ "$rc" -eq 0 ] && printf '%s\n' "$out" | head -1 | grep -q $'\tpass\t.*style warning' \
+    && printf '%s\n' "$out" | grep -qF "$3" || { printf '%s\n' "$out" | head -5; false; }
+  check "$1" $?
+}
+warncase "wrong category colour warns" '/resIcon=mxgraph.aws4.rds/ s/fillColor=#C925D1/fillColor=#8C4FFF/' 'fill #8C4FFF is not its category colour #C925D1'
+warncase "old shape name warns with the current one" 's#group_vpc2#group_vpc#' 'is deprecated, use mxgraph.aws4.group_vpc2'
+warncase "connector without jumpStyle warns" 's#jumpStyle=gap;##' 'connector needs orthogonalEdgeStyle, jumpStyle=gap and fontSize=11'
+warncase "global service inside the Region warns" '/id="r53"/ s/parent="cloud"/parent="region"/' 'global service mxgraph.aws4.route_53 must sit outside the Region'
+warncase "missing legend warns" 's# sa_kind="legend"##' 'page overview: no legend (sa_kind=legend)'
+warncase "missing footer warns" 's# sa_kind="footer"##' 'no footer (sa_kind=footer)'
+warncase "service icon without a white stroke warns" '/resIcon=mxgraph.aws4.rds/ s/strokeColor=#ffffff/strokeColor=none/' 'service icon needs strokeColor=#ffffff'
+warncase "label above the icon warns" '/resIcon=mxgraph.aws4.rds/ s/verticalLabelPosition=bottom/verticalLabelPosition=top/' 'label must sit below the icon'
+warncase "wrong text font warns" '/id="alb"/ s/fontFamily=Helvetica/fontFamily=Arial/' 'text must be fontFamily=Helvetica;fontSize=12;fontColor=#232F3E'
+warncase "official group label colour warns" '/id="vpc"/ s/fontColor=#232F3E/fontColor=#AAB7B8/' 'group label must be fontColor=#232F3E'
+warncase "animation outside the main path warns" 's#tags="data-access"#tags="data-access" #; /id="e3"/ s/dashed=1;/dashed=1;flowAnimation=1;/' 'flowAnimation only on main-path edges'
+warncase "data-access edge not dashed warns" '/id="e3"/ s/dashed=1;//' 'data-access edges must be dashed'
+warncase "component without an owner warns" '/id="alb"/ s/ owner="[^"]*"//' 'component has no owner'
+warncase "toggle link to a missing layer warns" 's#&quot;layer-flow&quot;#\&quot;layer-nope\&quot;#' 'toggle link names layer layer-nope, which is not on this page'
+warncase "toggle link to a missing tag warns" 's#&quot;personal-data&quot;#\&quot;no-such-tag\&quot;#' 'toggle link names tag no-such-tag, which is not on this page'
+
+sed 's#id="cloud" label="AWS Cloud" sa_kind="account"#id="cloud" label="AWS Cloud" sa_kind="zone"#' "$arch" > "$tmp/w.drawio"
+out="$(vw "$tmp/w.drawio")"
+printf '%s\n' "$out" | grep -qF 'region is not inside the AWS Cloud container'; check "region outside the AWS Cloud warns" $?
+
+sed -e 's#Arquitetura#Architecture#g' -e 's#Fluxo#Flow#g' -e 's#Seguranca#Security#g' -e 's#Legenda#Legend#g' "$arch" > "$tmp/en.drawio"
+out="$(vw "$tmp/en.drawio")"; rc=$?
+[ "$rc" -eq 0 ] && ! printf '%s\n' "$out" | grep -q 'warn:'; check "English layer and page names give no warning" $?
+
+sed 's#id="layer-security" value="Seguranca"#id="layer-secure" value="Seguranca"#; s#parent="layer-security"#parent="layer-secure"#' "$arch" > "$tmp/w.drawio"
+out="$(vw "$tmp/w.drawio")"
+printf '%s\n' "$out" | grep -qF 'page overview: missing layer layer-security'; check "missing layer warns" $?
+
+python3 - "$man" "$tmp/dr-manifest.json" <<'PY'
+import json, sys
+m = json.load(open(sys.argv[1]))
+m["regions"] = ["sa-east-1", "us-east-1"]
+m["requirements"][1]["measure"] = "RTO 1 h, RPO 15 min"
+m["components"] = json.load(open(sys.argv[1].replace("valid/manifest.json", "../diagram/serverless/manifest.json")))["components"]
+json.dump(m, open(sys.argv[2], "w"))
+PY
+out="$(vw "$fx/serverless/architecture.drawio" "$tmp/dr-manifest.json")"; rc=$?
+[ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -qF 'warn: manifest: RTO/RPO recorded with more than one region but no component lists dr'
+check "RTO/RPO with two regions and no dr page warns" $?
+
+for view in topology network dataflow-security dr; do
+  python3 "$v" "$fx/$view.drawio" --view "$view" --allowlist "$allow" --library "$lib" --manifest "$man" >/dev/null
+  check "legacy $view view still passes with --library" $?
+done
 exit $fail
