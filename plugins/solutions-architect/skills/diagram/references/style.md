@@ -28,8 +28,8 @@ Warning: `group label must be fontColor=#232F3E`.
 
 The label sits below the icon: `verticalLabelPosition=bottom;verticalAlign=top;align=center;aspect=fixed`.
 The fill is the category colour, unchanged; read the colour of a given name in column 2 of
-`providers/aws/aws4-library.tsv`. Never invent a name: it must be in that file (old names are in the
-allowlist but warn).
+`providers/aws/aws4-library.tsv`. Never invent a name: it must be in that file (old names and the
+icons of retired services are in the allowlist but warn).
 
 | Kind | Style | Stroke |
 |---|---|---|
@@ -116,7 +116,9 @@ attributes of the `<object>` wrapper:
   with a detail page: `link="data:page/id,detail-<id>"`;
 - every page except `overview` has a link back: a legend item with `link="data:page/id,overview"`.
 
-A link to a page that does not exist is an error. In an exported single-page SVG the page link does
+Link only to a page the file has; when you add the `network` or `dr` page later, add its link on the
+overview then. A link to a page that does not exist is an error, also with `--pages`. In an
+exported single-page SVG the page link does
 not navigate; in the editor, the lightbox and the presentation it does.
 
 ## Legend
@@ -206,7 +208,8 @@ ids, tag ids and `sa_kind` values never change. A value that is not known yet is
 
 ## Global services
 
-CloudFront, Route 53, IAM, Organizations, Shield and Global Accelerator (and WAF when it protects
+CloudFront, Route 53, IAM, IAM Identity Center (`single_sign_on`), Organizations, Shield and Global
+Accelerator (and WAF when it protects
 CloudFront) sit inside the AWS Cloud container and outside the Region; tag them `global`. A Region
 sits inside the AWS Cloud container.
 

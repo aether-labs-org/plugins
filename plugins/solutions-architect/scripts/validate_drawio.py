@@ -4,7 +4,7 @@
 Usage: validate_drawio.py <file.drawio> [--view <topology|network|dataflow-security|dr> | --pages <p1,p2>]
                           --allowlist <aws4-allowlist.txt> [--allowlist <kubernetes-allowlist.txt>]
                           [--icons <catalog.json>] [--manifest <manifest.json>] [--library <aws4-library.tsv>]
-With --view it checks one single-page view file (legacy v0.3 format). Without it, it checks every page of an
+With --view it checks one single-page view file (legacy v0.3 format) with the v0.3 rules plus the structure. Without it, it checks every page of an
 architecture.drawio (overview, network, dr, detail-*), or only those named by --pages.
 Line 1 follows the sensor contract. Exit 0 pass, 1 fail, 2 usage error.
 """
@@ -184,7 +184,8 @@ def check_view(cells, view, manifest, present=None):
 STRUCTURAL_SHAPES = {"group", "groupCenter", "resourceIcon", "productIcon"}
 GROUP_KINDS = {"account", "region", "vpc", "az", "subnet-public", "subnet-private"}
 GLOBAL_SERVICES = {f"mxgraph.aws4.{n}" for n in (
-    "cloudfront", "route_53", "identity_and_access_management", "organizations", "shield", "global_accelerator")}
+    "cloudfront", "route_53", "identity_and_access_management", "single_sign_on", "organizations", "shield",
+    "global_accelerator")}
 REQUIRED_LAYERS = ["1", "layer-flow", "layer-security", "layer-legend"]
 OPTIONAL_ATTRS = ("owner", "sla", "runbook")
 RTO_RPO = re.compile(r"\b(?:RTO|RPO)\b")
@@ -339,11 +340,11 @@ def validate_pages(pages, allow, manifest, icons, wanted):
     by_id = {p.id: p for p in pages}
     problems, rows = [], []
     if wanted is not None:
-        selected, required, known = list(wanted), list(wanted), None
+        selected, required = list(wanted), list(wanted)
     else:
         required = sorted(required_pages(manifest)) if manifest is not None else []
         selected = [p.id for p in pages] + [r for r in required if r not in by_id]
-        known = set(by_id)
+    known = set(by_id)
     for pid in required:
         if pid not in by_id:
             view = PAGE_VIEWS[pid][0] if pid in PAGE_VIEWS and manifest is not None else None
@@ -417,7 +418,7 @@ def main():
     allow, icons, manifest, library = read_inputs(a)
     if a.view:
         cells = pages[0].cells
-        errs = validate(cells, a.view, allow, manifest, icons)
+        errs = check_structure(pages[0], {p.id for p in pages}) + validate(cells, a.view, allow, manifest, icons)
         warns = style_warnings(pages[0], library) + manifest_warnings(manifest)
         if errs:
             print(f"{sid}\tcorrectness\tfail\t{len(errs)} problem(s) in {a.file}")

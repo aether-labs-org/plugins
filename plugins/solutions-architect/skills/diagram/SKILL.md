@@ -40,7 +40,7 @@ component. The look of every page is `references/style.md`; do not restate or va
    the component's ADR addresses). Write the answers into the manifest; "don't know" leaves the field
    out. If you cannot ask, write "a confirmar" (pt-BR) or "to be confirmed" (en) and do not stop.
 5. Write the required pages into `architecture/diagrams/architecture.drawio`. Pages you were not asked
-   for that already exist stay as they are.
+   for that already exist stay as they are, except the overview link to a page you add.
    - Every component is an `<object label="..." component_id="<manifest id>">` wrapping its `mxCell`.
    - Every container is an `<object ... sa_kind="account|region|vpc|az|subnet-public|subnet-private|trust-boundary|k8s-cluster|k8s-namespace">`;
      VPCs and subnets also carry `cidr="..."`; DR regions carry `role="primary|secondary"`.

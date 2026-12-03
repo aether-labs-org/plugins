@@ -3,8 +3,10 @@
 
 Usage: build_aws4_library.py <app.asar|app.min.js> --allowlist <aws4-allowlist.txt> --library <aws4-library.tsv>
 Reads the Sidebar.prototype.addAWS4<X>Palette functions (not the legacy AWS4b ones) and writes:
-  - the TSV  mxgraph.aws4.<name> TAB <fill> TAB <palette>, sorted, current names only;
-  - the allowlist: the current names plus the names already in the file (old names stay valid).
+  - the TSV  mxgraph.aws4.<name> TAB <fill> TAB <palette>, sorted, current names only (the Retired
+    palette is left out, so a retired service icon warns like an old name);
+  - the allowlist: every palette name, Retired included, plus the names already in the file (old
+    names stay valid).
 Line 1 follows the sensor contract. Exit 0 pass, 2 usage error.
 """
 import argparse
@@ -90,13 +92,15 @@ def main():
             old = {ln.strip() for ln in fh if ln.strip()}
     except FileNotFoundError:
         old = set()
+    current = {n: v for n, v in entries.items() if v[1] != "Retired"}
     allow = sorted(old | set(entries))
     with open(a.allowlist, "w", encoding="utf-8") as fh:
         fh.write("".join(f"{n}\n" for n in allow))
     with open(a.library, "w", encoding="utf-8") as fh:
-        fh.write("".join(f"{n}\t{entries[n][0]}\t{entries[n][1]}\n" for n in sorted(entries)))
+        fh.write("".join(f"{n}\t{current[n][0]}\t{current[n][1]}\n" for n in sorted(current)))
     kept = len(old - set(entries))
-    print(f"aws4-library\tcorrectness\tpass\t{len(entries)} current names; allowlist {len(allow)} ({kept} kept from before)")
+    print(f"aws4-library\tcorrectness\tpass\t{len(current)} current names, {len(entries) - len(current)} retired; "
+          f"allowlist {len(allow)} ({kept} kept from before)")
 
 
 if __name__ == "__main__":

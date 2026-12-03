@@ -262,7 +262,9 @@ trava: escreve "a confirmar" e lista os campos pendentes na mensagem final. No d
 - Novo gerador `providers/aws/scripts/build_aws4_library.py <app.asar>` (stdlib): lê os palettes
   `Sidebar.prototype.addAWS4*Palette` (sem os `AWS4b`, tolerando espaço e quebra de linha) e escreve:
   - `providers/aws/aws4-allowlist.txt`: nomes atuais ∪ nomes já presentes (formato de hoje, um por linha);
-  - `providers/aws/aws4-library.tsv`: `nome<TAB>fillColor<TAB>palette` só dos nomes atuais.
+  - `providers/aws/aws4-library.tsv`: `nome<TAB>fillColor<TAB>palette` só dos nomes atuais. O
+    palette `Retired` (ícones de serviços aposentados) vai só para a allowlist, então esses ícones
+    avisam como nome antigo (decisão na validação final).
 - `providers/aws/README.md` documenta a geração e registra a versão do draw.io (32.7.4), como já faz
   `providers/kubernetes/README.md`.
 - Nome presente na allowlist e ausente do TSV = antigo: o validador avisa e sugere o atual quando há
@@ -274,9 +276,12 @@ trava: escreve "a confirmar" e lista os campos pendentes na mensagem final. No d
   `--pages overview,network,...`. `overview` recebe as regras de hoje de topology e dataflow-security;
   `network`, as de network; `dr`, as de dr; `detail-*`, só as comuns. Para a regra de topology, um
   componente desenhado numa página `detail-*` conta como presente.
-- **Modo legado** (`--view`): igual a hoje, para arquivos de uma página. Os testes atuais não mudam.
+- **Modo legado** (`--view`): as regras de hoje, para arquivos de uma página, mais os erros
+  estruturais abaixo (decisão na validação final: a skill ainda edita esses arquivos). Os testes
+  atuais não mudam.
 - **Erros novos** (reprovam): id duplicado na página; `parent`, `source` ou `target` inexistente; link
-  `data:page/id` para página inexistente; com `--manifest`, página exigida (§5.1) ausente, considerando
+  `data:page/id` para página que o arquivo não tem (também com `--pages`); com `--manifest`, página
+  exigida (§5.1) ausente, considerando
   só as páginas de `--pages` quando a opção é usada.
 - **Avisos** (linha 1 continua `pass`, resumo com "N style warning(s)", até 15 linhas `warn:`):
   fonte, tamanho e cor do texto; conector sem `orthogonalEdgeStyle`, `jumpStyle=gap` ou fonte 11;

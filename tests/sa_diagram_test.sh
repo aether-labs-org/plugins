@@ -36,6 +36,11 @@ printf '%s\n' "$out" | grep -q 'component_id ghost is not in the manifest'; chec
 printf '%s\n' "$out" | grep -q 'priv-a (subnet-private) is not inside a az'; check "containment reported" $?
 printf '%s\n' "$out" | grep -q 'outside its VPC'; check "CIDR outside VPC reported" $?
 
+sed -e 's#target="db"#target="ghost"#' -e 's#id="e1"#id="alb"#' "$fx/topology.drawio" > "$tmp/legacy-broken.drawio"
+out="$(python3 "$v" "$tmp/legacy-broken.drawio" --view topology --allowlist "$allow" --manifest "$man")"; rc=$?
+[ "$rc" -eq 1 ] && printf '%s\n' "$out" | grep -q 'duplicate id alb' && printf '%s\n' "$out" | grep -q 'target ghost does not exist'
+check "legacy --view mode reports duplicate ids and missing targets" $?
+
 sed 's#value="2 PostgreSQL over TLS"#value="PostgreSQL"#' "$fx/dataflow-security.drawio" > "$tmp/df.drawio"
 out="$(python3 "$v" "$tmp/df.drawio" --view dataflow-security --allowlist "$allow")"
 printf '%s
@@ -141,8 +146,10 @@ text = open(src, encoding="utf-8").read()
 pages = re.findall(r"<diagram .*?</diagram>", text, re.S)
 if mode == "no-dr":
     pages = [p for p in pages if 'id="dr"' not in p]
-elif mode == "overview-only":
+elif mode in ("overview-only", "overview-linked"):
     pages = [p for p in pages if 'id="overview"' in p]
+    if mode == "overview-only":
+        pages = [re.sub(r' link="data:page/id,[^"]*"', "", p) for p in pages]
 elif mode == "compress":
     def squeeze(p):
         m = re.match(r"(<diagram [^>]*>)(<mxGraphModel>.*</mxGraphModel>)(</diagram>)", p, re.S)
@@ -163,6 +170,11 @@ python3 "$v" "$tmp/ov.drawio" --pages overview --allowlist "$allow" --manifest "
 check "--pages overview validates only the overview, though the manifest requires network and dr" $?
 python3 "$v" "$tmp/ov.drawio" --allowlist "$allow" --manifest "$man" >/dev/null; rc=$?
 [ "$rc" -eq 1 ]; check "without --pages the overview alone fails the manifest" $?
+
+python3 "$tmp/drop.py" "$arch" "$tmp/ovlink.drawio" overview-linked
+out="$(python3 "$v" "$tmp/ovlink.drawio" --pages overview --allowlist "$allow" --manifest "$man")"; rc=$?
+[ "$rc" -eq 1 ] && printf '%s\n' "$out" | grep -q 'links to page network, which does not exist'
+check "--pages still reports a link to a page the file lacks" $?
 
 python3 "$tmp/drop.py" "$arch" "$tmp/zip.drawio" compress
 ! grep -q 'id="overview"><mxGraphModel' "$tmp/zip.drawio"; check "compressed fixture really is compressed" $?
@@ -188,6 +200,8 @@ warncase "wrong category colour warns" '/resIcon=mxgraph.aws4.rds/ s/fillColor=#
 warncase "old shape name warns with the current one" 's#group_vpc2#group_vpc#' 'is deprecated, use mxgraph.aws4.group_vpc2'
 warncase "connector without jumpStyle warns" 's#jumpStyle=gap;##' 'connector needs orthogonalEdgeStyle, jumpStyle=gap and fontSize=11'
 warncase "global service inside the Region warns" '/id="r53"/ s/parent="cloud"/parent="region"/' 'global service mxgraph.aws4.route_53 must sit outside the Region'
+warncase "retired icon warns" 's/resIcon=mxgraph.aws4.rds;/resIcon=mxgraph.aws4.data_pipeline;/' 'mxgraph.aws4.data_pipeline is not in the current library'
+warncase "IAM Identity Center inside the Region warns" '/id="r53"/ s/parent="cloud"/parent="region"/; s/resIcon=mxgraph.aws4.route_53/resIcon=mxgraph.aws4.single_sign_on/' 'global service mxgraph.aws4.single_sign_on must sit outside the Region'
 warncase "missing legend warns" 's# sa_kind="legend"##' 'page overview: no legend (sa_kind=legend)'
 warncase "missing footer warns" 's# sa_kind="footer"##' 'no footer (sa_kind=footer)'
 warncase "service icon without a white stroke warns" '/resIcon=mxgraph.aws4.rds/ s/strokeColor=#ffffff/strokeColor=none/' 'service icon needs strokeColor=#ffffff'

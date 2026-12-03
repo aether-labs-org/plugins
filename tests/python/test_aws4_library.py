@@ -32,6 +32,20 @@ class Aws4LibraryTest(unittest.TestCase):
     def test_aws4b_ignored(self):
         self.assertNotIn("mxgraph.aws4.old_thing", ENTRIES)
 
+    def test_retired_allowed_but_not_current(self):
+        self.assertEqual(ENTRIES["mxgraph.aws4.data_pipeline"], ("#8C4FFF", "Retired"))
+        with tempfile.TemporaryDirectory() as tmp:
+            allow = os.path.join(tmp, "allow.txt")
+            tsv = os.path.join(tmp, "lib.tsv")
+            subprocess.run([sys.executable, SCRIPT, SAMPLE, "--allowlist", allow, "--library", tsv],
+                           capture_output=True, text=True, check=True)
+            with open(allow, encoding="utf-8") as fh:
+                self.assertIn("mxgraph.aws4.data_pipeline", fh.read().split())
+            with open(tsv, encoding="utf-8") as fh:
+                names = [ln.split("\t")[0] for ln in fh]
+            self.assertNotIn("mxgraph.aws4.data_pipeline", names)
+            self.assertIn("mxgraph.aws4.lambda", names)
+
     def test_union_keeps_old(self):
         with tempfile.TemporaryDirectory() as tmp:
             allow = os.path.join(tmp, "allow.txt")
