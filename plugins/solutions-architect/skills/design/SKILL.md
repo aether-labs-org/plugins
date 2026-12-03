@@ -66,7 +66,8 @@ question with no workspace is a consultation (R6): answer it that way and stop.
 7. Update the manifest: add the decision (`status: accepted` once its discussion round closed,
    `addresses`: the requirement ids it satisfies) and one `components[]` entry per deployable
    component (`id` kebab-case, `service`, `decision`, `diagrams` it appears in; `terraform`
-   stays empty until the `iac` stage).
+   stays empty until the `iac` stage). `diagrams` decides the diagram pages: every component gets
+   `topology`; add `network` for a component inside a VPC and `dr` for one with a DR strategy.
 8. Validate:
 
    ```bash

@@ -47,8 +47,8 @@ Every page has the four layers, a legend and a footer (`style.md`). Names of pag
 - Primary and secondary regions (`role="primary"` and `role="secondary"`), the replication with its
   interval, the failover direction, RTO and RPO labels. A link back to `overview`.
 - Validator rule: exactly one region with `role=primary`, at least one `role=secondary`.
-- The page exists when some component lists `dr`. If `requirements.md` records RTO/RPO with a
-  secondary region and no component lists `dr`, the validator warns.
+- The page exists when some component lists `dr`. If a manifest requirement has RTO or RPO in its
+  `measure`, the manifest has two or more `regions` and no component lists `dr`, the validator warns.
 
 ## All pages
 

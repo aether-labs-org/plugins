@@ -42,10 +42,11 @@ component. The look of every page is `references/style.md`; do not restate or va
 5. Write the required pages into `architecture/diagrams/architecture.drawio`. Pages you were not asked
    for that already exist stay as they are, except the overview link to a page you add.
    - Every component is an `<object label="..." component_id="<manifest id>">` wrapping its `mxCell`.
-   - Every container is an `<object ... sa_kind="account|region|vpc|az|subnet-public|subnet-private|trust-boundary|k8s-cluster|k8s-namespace">`;
+   - Every container is an `<object ... sa_kind="account|region|vpc|az|subnet-public|subnet-private|k8s-cluster|k8s-namespace">`;
      VPCs and subnets also carry `cidr="..."`; DR regions carry `role="primary|secondary"`.
    - Nest by `parent`: subnet inside AZ inside VPC inside Region inside AWS Cloud; namespace inside
      cluster. Positions can be approximate; flow reads left to right.
+   - A trust boundary is an overlay, not a container: `sa_kind="trust-boundary"` on `layer-security`.
    - Page ids, layer ids, tags, legend, footer, tooltips and links are in `references/style.md`.
    - A third-party icon is an `<object ... sa_icon="<slug>">` with `shape=image` and no image data;
      the next step embeds it.
@@ -87,4 +88,6 @@ component. The look of every page is `references/style.md`; do not restate or va
 ## Exit gate
 
 `validate_drawio.py` passes in multi-page mode with `--manifest` (every required page present). A
-workspace that still has the per-view files passes in `--view` mode for each required view.
+workspace that still has the per-view files passes `--view` with `--manifest` for each of its view
+files (`dr.drawio` may be absent when the requirements record no DR); that mode prints no style
+warnings.

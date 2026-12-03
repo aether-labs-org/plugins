@@ -241,7 +241,37 @@ check "RTO/RPO with two regions and no dr page warns" $?
 for view in topology network dataflow-security dr; do
   python3 "$v" "$fx/$view.drawio" --view "$view" --allowlist "$allow" --library "$lib" --manifest "$man" >/dev/null
   check "legacy $view view still passes with --library" $?
+  ! python3 "$v" "$fx/$view.drawio" --view "$view" --allowlist "$allow" --library "$lib" --manifest "$man" | grep -q 'warn'
+  check "legacy $view view prints no style warnings" $?
 done
+
+# Finding 5: a component drawn on a detail-* page counts for the topology rule, also with --pages overview.
+python3 - "$arch" "$tmp/detail.drawio" <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+tree = ET.parse(sys.argv[1])
+root = tree.getroot()
+ov = next(d for d in root.findall("diagram") if d.get("id") == "overview")
+cells = ov.find("mxGraphModel").find("root")
+for el in list(cells):
+    inner = el.find("mxCell") if el.tag == "object" else el
+    if el.get("id") == "db" or (inner is not None and "db" in (inner.get("source"), inner.get("target"))):
+        cells.remove(el)
+detail = ET.fromstring(
+    '<diagram id="detail-data" name="Dados"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/>'
+    '<object id="db" label="RDS" component_id="orders-db"><mxCell style="text;html=1;" vertex="1" parent="1">'
+    '<mxGeometry x="0" y="0" width="60" height="60" as="geometry"/></mxCell></object></root></mxGraphModel></diagram>')
+root.append(detail)
+tree.write(sys.argv[2], encoding="unicode")
+PY
+python3 "$v" "$tmp/detail.drawio" --pages overview --allowlist "$allow" --manifest "$man" >/dev/null
+check "--pages overview counts a component drawn on a detail page" $?
+
+# Finding 6: a malformed toggle link never fails the gate.
+sed 's#data:action/json,{&quot;actions&quot;:\[{&quot;toggle&quot;:{&quot;layers&quot;:\[&quot;layer-flow&quot;\]}}\]}#data:action/json,{\&quot;actions\&quot;:null}#' "$arch" > "$tmp/nulltoggle.drawio"
+grep -q 'actions&quot;:null' "$tmp/nulltoggle.drawio"; check "null-actions fixture really has the null toggle" $?
+out="$(python3 "$v" "$tmp/nulltoggle.drawio" --allowlist "$allow" --library "$lib" --manifest "$man" 2>&1)"; rc=$?
+[ "$rc" -eq 0 ] && ! printf '%s\n' "$out" | grep -q Traceback; check "toggle link with null actions does not crash the validator" $?
 # Export per page (spec 5.11): a stub drawio records its arguments and writes the output file.
 mkdir -p "$tmp/bin" "$tmp/exp"
 cat > "$tmp/bin/drawio" <<'STUB'
@@ -265,4 +295,9 @@ check "multi-page export writes one file per page id" $?
 out="$(CALLS="$tmp/calls" PATH="$tmp/bin:/usr/bin:/bin" bash "$plugin/scripts/export_drawio.sh" "$tmp/exp/topology.drawio" svg)"; rc=$?
 [ "$rc" -eq 0 ] && [ -s "$tmp/exp/topology.drawio.svg" ] && ! grep -q -e ' -p ' "$tmp/calls"
 check "single-page export keeps <file>.<fmt> and selects no page" $?
+cp "$fx/serverless/architecture.drawio" "$tmp/exp/one/architecture.drawio" 2>/dev/null || { mkdir -p "$tmp/exp/one"; cp "$fx/serverless/architecture.drawio" "$tmp/exp/one/architecture.drawio"; }
+: > "$tmp/calls"
+CALLS="$tmp/calls" PATH="$tmp/bin:/usr/bin:/bin" bash "$plugin/scripts/export_drawio.sh" "$tmp/exp/one/architecture.drawio" svg >/dev/null
+[ -s "$tmp/exp/one/architecture.overview.svg" ] && [ ! -e "$tmp/exp/one/architecture.drawio.svg" ]
+check "single-page architecture.drawio exports architecture.overview.svg" $?
 exit $fail

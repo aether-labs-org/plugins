@@ -4,7 +4,8 @@ How every page of `architecture/diagrams/architecture.drawio` looks. The shape p
 provider are in `aws/aws4-shapes.md`, `kubernetes-shapes.md` and `third-party-icons.md`; what each
 page must show is in `views.md`. This file is the only place the style rules are written: copy the
 fragments below instead of paraphrasing them. `validate_drawio.py` warns (it never fails the gate)
-on each deviation, with the message quoted here.
+on the deviations that have a Warning line below, with the message quoted there; the other rules
+are not checked, so follow them by hand.
 
 All values come from the draw.io 32.7.4 shape palettes, except the group label colour.
 
@@ -48,7 +49,8 @@ icons of retired services are in the allowlist but warn).
 | General resources (Users, Client...) | `#232F3D` |
 
 Warnings: `{shape} fill {got} is not its category colour {want}`, `service icon needs strokeColor=#ffffff`,
-`label must sit below the icon`, `{shape} is deprecated, use {hint}`.
+`label must sit below the icon`, `{shape} is deprecated, use {hint}`, `{shape} is not in the current
+library` (an old or retired name with no current one).
 
 ## Connectors
 
@@ -147,7 +149,8 @@ or a tag the page does not have does nothing when clicked.
 </object>
 ```
 
-Warnings: `no legend (sa_kind=legend)`, `toggle link names {layer|tag} {x}, which is not on this page`.
+Warnings: `no legend (sa_kind=legend)`, `toggle link names {layer|tag} {x}, which is not on this page`,
+`toggle link is not valid JSON`.
 
 ## Footer
 
@@ -184,7 +187,8 @@ is written as the pending value (below), never left out.
 
 The tooltip text is the manifest-language version of `Owner: %owner%<br>SLA: %sla%<br>Runbook: %runbook%`.
 
-Warning: `component has no {owner|sla|runbook}` (only when the attribute is absent).
+Warning: `component has no {owner|sla|runbook}` (when the attribute is absent or empty; "a confirmar"
+counts as filled).
 
 ## Tags
 

@@ -277,8 +277,9 @@ trava: escreve "a confirmar" e lista os campos pendentes na mensagem final. No d
   `network`, as de network; `dr`, as de dr; `detail-*`, só as comuns. Para a regra de topology, um
   componente desenhado numa página `detail-*` conta como presente.
 - **Modo legado** (`--view`): as regras de hoje, para arquivos de uma página, mais os erros
-  estruturais abaixo (decisão na validação final: a skill ainda edita esses arquivos). Os testes
-  atuais não mudam.
+  estruturais abaixo (decisão na validação final: a skill ainda edita esses arquivos), sem avisos de
+  estilo (decisão da revisão: não empurrar a reestilização de arquivos antigos). Os testes atuais
+  não mudam.
 - **Erros novos** (reprovam): id duplicado na página; `parent`, `source` ou `target` inexistente; link
   `data:page/id` para página que o arquivo não tem (também com `--pages`); com `--manifest`, página
   exigida (§5.1) ausente, considerando
@@ -299,8 +300,9 @@ trava: escreve "a confirmar" e lista os campos pendentes na mensagem final. No d
 ### 5.11 Export
 
 `export_drawio.sh <arquivo> [fmt]` passa a exportar cada página para `<arquivo sem .drawio>.<id da
-página>.<fmt>` (ex.: `architecture.overview.svg`), com o XML embutido. Arquivo de uma página continua
-gerando `<arquivo>.<fmt>` como hoje. O teste de `skip` sem draw.io continua.
+página>.<fmt>` (ex.: `architecture.overview.svg`), com o XML embutido. Uma página só com id
+`overview`, `network`, `dr` ou `detail-*` também sai por id; um arquivo de uma página sem esses ids
+(formato antigo) continua gerando `<arquivo>.<fmt>` como hoje (decisão da revisão). O teste de `skip` sem draw.io continua.
 
 ### 5.12 Consumidores e registro
 

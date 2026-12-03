@@ -53,7 +53,9 @@ def palette_entries(js):
         body = js[m.start():protos[i] if i < len(protos) else len(js)]
         prefix_fill = {}
         for a in ASSIGN.finditer(body):
-            prefix_fill.setdefault(a.group(1), FILL.search(a.group(2)).group(1))
+            fill = FILL.search(a.group(2))
+            if fill:
+                prefix_fill.setdefault(a.group(1), fill.group(1))
         for e in ENTRY.finditer(body):
             lit, lit2 = e.group("lit"), e.group("lit2")
             if lit2 is not None and lit.endswith(("resIcon=", "grIcon=")):

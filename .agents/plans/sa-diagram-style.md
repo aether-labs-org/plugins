@@ -1,7 +1,7 @@
 # solutions-architect - AWS diagram style standard
 
 Status: active
-Scope: plugins/solutions-architect/**, tests/sa_*.sh, tests/python/test_aws4_library.py, tests/fixtures/sa/**, docs/specs/2026-12-03-sa-diagram-style-design.md, docs/plans/2026-12-03-solutions-architect-diagram-style.md, docs/adr/0004-diagram-single-file-conditional-pages.md (human-confirmed), .agents/plans/sa-diagram-style.md
+Scope: plugins/solutions-architect/**, tests/sa_*.sh, tests/python/test_aws4_library.py, tests/fixtures/sa/**, docs/specs/2026-12-03-sa-diagram-style-design.md, docs/plans/2026-12-03-solutions-architect-diagram-style.md, docs/adr/0004-diagram-single-file-conditional-pages.md (human-confirmed), docs/plans/2026-09-22-solutions-architect-plan.md (D8 note), .agents/plans/sa-v0.3-discovery.md and .agents/progress.md (closed at the human's request), .agents/plans/sa-diagram-style.md
 
 Spec: `docs/specs/2026-12-03-sa-diagram-style-design.md`. Plan: `docs/plans/2026-12-03-solutions-architect-diagram-style.md`.
 Open before starting: `.agents/plans/sa-v0.3-discovery.md` is still `active` on the same scope - confirm with the human whether it is done.

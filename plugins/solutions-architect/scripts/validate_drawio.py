@@ -4,7 +4,8 @@
 Usage: validate_drawio.py <file.drawio> [--view <topology|network|dataflow-security|dr> | --pages <p1,p2>]
                           --allowlist <aws4-allowlist.txt> [--allowlist <kubernetes-allowlist.txt>]
                           [--icons <catalog.json>] [--manifest <manifest.json>] [--library <aws4-library.tsv>]
-With --view it checks one single-page view file (legacy v0.3 format) with the v0.3 rules plus the structure. Without it, it checks every page of an
+With --view it checks one single-page view file (legacy v0.3 format) with the v0.3 rules plus the structure,
+and prints no style warnings. Without it, it checks every page of an
 architecture.drawio (overview, network, dr, detail-*), or only those named by --pages.
 Line 1 follows the sensor contract. Exit 0 pass, 1 fail, 2 usage error.
 """
@@ -29,7 +30,6 @@ CONTAINMENT = {"subnet-public": "az", "subnet-private": "az", "az": "vpc", "vpc"
 
 Page = collections.namedtuple("Page", "id name cells duplicates")
 PAGE_VIEWS = {"overview": ["topology", "dataflow-security"], "network": ["network"], "dr": ["dr"]}
-VIEW_PAGE = {"topology": "overview", "dataflow-security": "overview", "network": "network", "dr": "dr"}
 
 
 def _model(diagram):
@@ -230,11 +230,13 @@ def _toggle_targets(link):
     except ValueError:
         return None
     found = []
-    for action in data.get("actions", []) if isinstance(data, dict) else []:
+    actions = data.get("actions") if isinstance(data, dict) else None
+    for action in actions if isinstance(actions, list) else []:
         for body in action.values() if isinstance(action, dict) else []:
             if isinstance(body, dict):
                 for sel, kind in (("layers", "layer"), ("tags", "tag")):
-                    found += [(kind, x) for x in body.get(sel, []) if isinstance(x, str)]
+                    ids = body.get(sel)
+                    found += [(kind, x) for x in ids if isinstance(x, str)] if isinstance(ids, list) else []
     return found
 
 
@@ -305,9 +307,10 @@ def style_warnings(page, library):
 def manifest_warnings(manifest):
     if manifest is None:
         return []
-    asks_dr = any(RTO_RPO.search(str(r.get("measure", ""))) for r in manifest.get("requirements", []))
-    lists_dr = any("dr" in c.get("diagrams", []) for c in manifest.get("components", []))
-    if asks_dr and len(manifest.get("regions", [])) >= 2 and not lists_dr:
+    reqs = [r for r in manifest.get("requirements") or [] if isinstance(r, dict)]
+    asks_dr = any(RTO_RPO.search(str(r.get("measure", ""))) for r in reqs)
+    lists_dr = any("dr" in (c.get("diagrams") or []) for c in manifest.get("components") or [])
+    if asks_dr and len(manifest.get("regions") or []) >= 2 and not lists_dr:
         return ["manifest: RTO/RPO recorded with more than one region but no component lists dr"]
     return []
 
@@ -347,11 +350,14 @@ def validate_pages(pages, allow, manifest, icons, wanted):
     known = set(by_id)
     for pid in required:
         if pid not in by_id:
-            view = PAGE_VIEWS[pid][0] if pid in PAGE_VIEWS and manifest is not None else None
-            why = f"the manifest lists components in {view}" if view else "requested with --pages"
+            if wanted is not None:
+                why = "requested with --pages"
+            elif pid == "overview":
+                why = "always required"
+            else:
+                why = f"the manifest lists components in {pid}"
             problems.append((pid, None, f"required page {pid} is missing ({why})"))
-    detail_ids = {c for pid, p in by_id.items() if pid.startswith("detail-") and (wanted is None or pid in wanted)
-                  for c in component_ids(p.cells)}
+    detail_ids = {c for pid, p in by_id.items() if pid.startswith("detail-") for c in component_ids(p.cells)}
     for pid in selected:
         page = by_id.get(pid)
         if page is None:
@@ -419,18 +425,15 @@ def main():
     if a.view:
         cells = pages[0].cells
         errs = check_structure(pages[0], {p.id for p in pages}) + validate(cells, a.view, allow, manifest, icons)
-        warns = style_warnings(pages[0], library) + manifest_warnings(manifest)
         if errs:
             print(f"{sid}\tcorrectness\tfail\t{len(errs)} problem(s) in {a.file}")
             for e in errs[:15]:
                 print(f"  {e}")
-            print_warnings(warns)
             print("  guidance: fix the cells listed above in the XML; containers carry sa_kind, components carry")
             print("  component_id, and both live on an <object> wrapper around the mxCell.")
             sys.exit(1)
         n = sum(1 for c in cells.values() if c["vertex"])
-        print(f"{sid}\tcorrectness\tpass\t0 problems in {n} vertices ({a.file}){warning_summary(warns)}")
-        print_warnings(warns)
+        print(f"{sid}\tcorrectness\tpass\t0 problems in {n} vertices ({a.file})")
         sys.exit(0)
     wanted = [p.strip() for p in a.pages.split(",") if p.strip()] if a.pages else None
     rows, errs = validate_pages(pages, allow, manifest, icons, wanted)

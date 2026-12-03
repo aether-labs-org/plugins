@@ -43,7 +43,7 @@ while IFS= read -r tag; do
   ids+=("${pid:-page$n}")
 done < <(grep -o '<diagram[ >][^>]*>\|<diagram>' "$in")
 
-if [ "${#ids[@]}" -le 1 ]; then
+if [ "${#ids[@]}" -le 1 ] && ! printf '%s\n' "${ids[0]:-}" | grep -qE '^(overview|network|dr|detail-.+)$'; then
   timeout 120 drawio -x -f "$fmt" -e -b 10 -o "$in.$fmt" "$in" >/dev/null 2>&1
   if [ -s "$in.$fmt" ]; then
     [ -n "$tmp" ] && mv "$in.$fmt" "$src_abs.$fmt" && rm -rf "$work"
