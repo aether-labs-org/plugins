@@ -47,7 +47,8 @@ Chosen: one file with conditional pages; supersedes D8. Confirmed by Igor on 202
 
 - The manifest vocabulary (`topology`, `network`, `dataflow-security`, `dr`) does not change; the `design` skill keeps
   deciding which views each component appears in, and so which pages exist.
-- A v0.3 workspace with the four files stays valid: `validate_drawio.py --view` keeps today's behaviour, and every
+- A v0.3 workspace with the four files stays valid: `validate_drawio.py --view` keeps today's rules plus the
+  structural errors (duplicate ids, a parent, source or target that does not exist), and every
   consumer uses one rule - if `diagrams/architecture.drawio` exists it is the diagram; otherwise the per-view files are.
   The `diagram` skill offers the migration once and deletes old files only on explicit confirmation.
 - When a request covers fewer pages than the manifest requires, the skill suggests the required pages, asks, and
