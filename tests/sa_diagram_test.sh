@@ -228,4 +228,27 @@ for view in topology network dataflow-security dr; do
   python3 "$v" "$fx/$view.drawio" --view "$view" --allowlist "$allow" --library "$lib" --manifest "$man" >/dev/null
   check "legacy $view view still passes with --library" $?
 done
+# Export per page (spec 5.11): a stub drawio records its arguments and writes the output file.
+mkdir -p "$tmp/bin" "$tmp/exp"
+cat > "$tmp/bin/drawio" <<'STUB'
+#!/bin/sh
+echo "$*" >> "$CALLS"
+while [ $# -gt 0 ]; do
+  if [ "$1" = "-o" ]; then shift; echo stub > "$1"; break; fi
+  shift
+done
+STUB
+chmod +x "$tmp/bin/drawio"
+cp "$fx/architecture.drawio" "$tmp/exp/architecture.drawio"
+cp "$fx/topology.drawio" "$tmp/exp/topology.drawio"
+out="$(CALLS="$tmp/calls" PATH="$tmp/bin:/usr/bin:/bin" bash "$plugin/scripts/export_drawio.sh" "$tmp/exp/architecture.drawio" svg)"; rc=$?
+[ "$rc" -eq 0 ] && printf '%s\n' "$out" | head -1 | grep -q $'^drawio-export\tcorrectness\tpass\texported 3 page(s)'
+check "multi-page export reports 3 pages" $?
+[ -s "$tmp/exp/architecture.overview.svg" ] && [ -s "$tmp/exp/architecture.network.svg" ] && [ -s "$tmp/exp/architecture.dr.svg" ]
+check "multi-page export writes one file per page id" $?
+[ "$(grep -c -e '-p [123] ' "$tmp/calls")" -eq 3 ]; check "multi-page export selects each page by its 1-based index" $?
+: > "$tmp/calls"
+out="$(CALLS="$tmp/calls" PATH="$tmp/bin:/usr/bin:/bin" bash "$plugin/scripts/export_drawio.sh" "$tmp/exp/topology.drawio" svg)"; rc=$?
+[ "$rc" -eq 0 ] && [ -s "$tmp/exp/topology.drawio.svg" ] && ! grep -q -e ' -p ' "$tmp/calls"
+check "single-page export keeps <file>.<fmt> and selects no page" $?
 exit $fail
