@@ -107,4 +107,67 @@ check "namespace outside a cluster reported" $?
 out="$(PATH=/usr/bin:/bin bash "$plugin/scripts/export_drawio.sh" "$fx/topology.drawio" svg)"; rc=$?
 [ "$rc" -eq 2 ] && printf '%s' "$out" | grep -q $'^drawio-export\tcorrectness\tskip\t'
 check "export skips without draw.io Desktop" $?
+# Multi-page architecture.drawio: structure errors and required pages (spec 5.10).
+vm() { python3 "$v" "$1" --allowlist "$allow" --manifest "${2:-$man}"; }
+arch="$fx/architecture.drawio"
+out="$(vm "$arch")"; rc=$?
+[ "$rc" -eq 0 ]; check "multi-page architecture.drawio passes" $?
+printf '%s\n' "$out" | head -1 | grep -q $'^diagram\tcorrectness\tpass\t'; check "multi-page line 1 follows the sensor contract" $?
+for view in topology dataflow-security network dr; do
+  printf '%s\n' "$out" | grep -q "^diagram-$view"$'\tcorrectness\tpass\t'; check "multi-page covers the $view view" $?
+done
+
+sed 's#id="e2"#id="e1"#' "$arch" > "$tmp/dup.drawio"
+out="$(vm "$tmp/dup.drawio")"; rc=$?
+[ "$rc" -eq 1 ]; check "duplicate id fails" $?
+printf '%s\n' "$out" | grep -q 'duplicate id e1'; check "duplicate id reported" $?
+
+sed 's#target="db"#target="ghost"#' "$arch" > "$tmp/ghost.drawio"
+out="$(vm "$tmp/ghost.drawio")"; rc=$?
+[ "$rc" -eq 1 ] && printf '%s\n' "$out" | grep -q 'target ghost does not exist'; check "missing target reported" $?
+
+sed 's#parent="vpc"#parent="nowhere"#' "$arch" > "$tmp/orphan.drawio"
+out="$(vm "$tmp/orphan.drawio")"; rc=$?
+[ "$rc" -eq 1 ] && printf '%s\n' "$out" | grep -q 'parent nowhere does not exist'; check "missing parent reported" $?
+
+sed 's#data:page/id,network#data:page/id,nope#' "$arch" > "$tmp/link.drawio"
+out="$(vm "$tmp/link.drawio")"; rc=$?
+[ "$rc" -eq 1 ] && printf '%s\n' "$out" | grep -q 'links to page nope, which does not exist'; check "link to a missing page reported" $?
+
+cat > "$tmp/drop.py" <<'PY'
+import base64, re, sys, urllib.parse, zlib
+src, dst, mode = sys.argv[1:4]
+text = open(src, encoding="utf-8").read()
+pages = re.findall(r"<diagram .*?</diagram>", text, re.S)
+if mode == "no-dr":
+    pages = [p for p in pages if 'id="dr"' not in p]
+elif mode == "overview-only":
+    pages = [p for p in pages if 'id="overview"' in p]
+elif mode == "compress":
+    def squeeze(p):
+        m = re.match(r"(<diagram [^>]*>)(<mxGraphModel>.*</mxGraphModel>)(</diagram>)", p, re.S)
+        if 'id="overview"' not in p:
+            return p
+        raw = urllib.parse.quote(m.group(2), safe="").encode()
+        comp = zlib.compressobj(9, zlib.DEFLATED, -15)
+        return m.group(1) + base64.b64encode(comp.compress(raw) + comp.flush()).decode() + m.group(3)
+    pages = [squeeze(p) for p in pages]
+open(dst, "w", encoding="utf-8").write("<mxfile>\n" + "\n".join(pages) + "\n</mxfile>\n")
+PY
+python3 "$tmp/drop.py" "$arch" "$tmp/nodr.drawio" no-dr
+out="$(vm "$tmp/nodr.drawio")"; rc=$?
+[ "$rc" -eq 1 ] && printf '%s\n' "$out" | grep -q 'required page dr is missing'; check "missing required page reported" $?
+
+python3 "$tmp/drop.py" "$arch" "$tmp/ov.drawio" overview-only
+python3 "$v" "$tmp/ov.drawio" --pages overview --allowlist "$allow" --manifest "$man" >/dev/null
+check "--pages overview validates only the overview, though the manifest requires network and dr" $?
+python3 "$v" "$tmp/ov.drawio" --allowlist "$allow" --manifest "$man" >/dev/null; rc=$?
+[ "$rc" -eq 1 ]; check "without --pages the overview alone fails the manifest" $?
+
+python3 "$tmp/drop.py" "$arch" "$tmp/zip.drawio" compress
+! grep -q 'id="overview"><mxGraphModel' "$tmp/zip.drawio"; check "compressed fixture really is compressed" $?
+vm "$tmp/zip.drawio" >/dev/null; check "compressed page is read like a plain one" $?
+
+vm "$fx/serverless/architecture.drawio" "$fx/serverless/manifest.json" >/dev/null
+check "serverless design without a VPC passes" $?
 exit $fail
