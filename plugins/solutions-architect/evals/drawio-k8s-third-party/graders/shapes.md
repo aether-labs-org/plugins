@@ -1,6 +1,6 @@
 ---
 type: llm
-focus: { source: file, path: architecture/diagrams/topology.drawio }
+focus: { source: file, path: architecture/diagrams/architecture.drawio }
 weight: 3
 ---
 The diagram has a container with sa_kind="k8s-cluster" holding containers with

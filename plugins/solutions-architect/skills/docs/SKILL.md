@@ -21,7 +21,7 @@ publishes it afterwards is their choice.
    not `pass` - the documents must say so.
 2. Write `architecture/README.md` from `assets/sad-arc42-lite.md`. Each section is a short
    paragraph plus links: requirements by id, decisions by ADR id, views by file (embed the
-   exported SVG when it exists, otherwise link the `.drawio`), cost by the estimate. Section 1
+   exported SVG when it exists, otherwise link the `.drawio`), cost by the estimate. If diagrams/architecture.drawio exists it is the diagram; otherwise the per-view files (topology.drawio, network.drawio, dataflow-security.drawio, dr.drawio) are. One page, one SVG: `diagrams/architecture.<page id>.svg`. Section 1
    (goals) draws on the framing's goals and anti-goals; section 4 (solution strategy) on the
    direction ADR (`decisions/0001-direction.md`, when it exists) and why the other candidates lost.
 3. Write `architecture/executive-summary.md` from `assets/executive-summary.md`: one page,

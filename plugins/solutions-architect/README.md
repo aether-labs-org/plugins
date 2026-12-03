@@ -80,7 +80,7 @@ read access to the state backend.
 | `discovery` | explores the problem before any requirement: goals, non-goals, anti-goals, 2-3 whole-system candidates plus a contrary one, market references from a link catalog (`consulted` or `not consulted`), pre-mortem, an independent challenge. It does not choose |
 | `requirements` | measurable requirements, RTO/RPO, budget, LGPD data classification; measures first what separates the discovery candidates |
 | `design` | a direction ADR among the candidates, then a discussion round per decision (options, trade-offs, what would change the choice) before ADRs with alternatives, NFR-based criteria, cost per business unit, regional availability; critical stance (rules R1-R6) |
-| `diagram` | topology, network, data-flow/security and DR views in draw.io with AWS4 icons, Kubernetes shapes and embedded third-party icons (Kafka, Datadog, Prometheus, Argo CD... - see `providers/icons/NOTICE.md`) |
+| `diagram` | one `architecture.drawio` with overview (topology, data flow, security), network and DR pages in draw.io, in a validated house style, with AWS4 icons, Kubernetes shapes and embedded third-party icons (Kafka, Datadog, Prometheus, Argo CD... - see `providers/icons/NOTICE.md`) |
 | `finops` | list-price estimate from the Terraform plan, delta, unit cost, levers |
 | `iac` | Terraform with pinned terraform-aws-modules and the IaC gate |
 | `docs` | arc42-lite document, executive summary, risk register |

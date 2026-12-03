@@ -85,6 +85,14 @@ sys.exit(table != catalog)
 EOF
 check "third-party icon table matches the catalog" $?
 
+# One format-detection rule, worded the same wherever a diagram is read (spec 5.1).
+rule='If diagrams/architecture.drawio exists it is the diagram; otherwise the per-view files (topology.drawio, network.drawio, dataflow-security.drawio, dr.drawio) are.'
+bad=0
+for f in skills/diagram/SKILL.md skills/architect/references/workflow.md skills/docs/SKILL.md skills/review/references/method-checks.md agents/architecture-reviewer.md; do
+  grep -qF "$rule" "$p/$f" || { echo "    detection rule missing in $f"; bad=1; }
+done
+check "the diagram format-detection rule is identical in the five files that read diagrams" $bad
+
 ! grep -rn '\.\./\.\.' "$p" --include='*.md' --include='*.json' >/dev/null; check "plugin does not escape its directory" $?
 for f in $(find "$p" -name '*.py'); do python3 -m py_compile "$f" || { echo "    $f"; fail=1; }; done
 check "python scripts compile" 0

@@ -9,9 +9,10 @@ You review an architecture you did not write. You read files only; you change no
 the artifacts, not the intentions: if something is not written down, it was not decided.
 
 Read, in this order: `manifest.json`, `framing.md` (when it exists: its goals, anti-goals,
-constraints, candidates and market references), `requirements.md`, every file in `decisions/`, the four
-views in `diagrams/` (the XML is readable: look at `component_id`, `sa_kind`, `cidr`, `role` and
-edge labels), `finops/estimate.md`, `reports/iac-gate.json`, and the Terraform in the manifest's
+constraints, candidates and market references), `requirements.md`, every file in `decisions/`, the
+diagram in `diagrams/` (the XML is readable: look at `component_id`, `sa_kind`, `cidr`, `role`, edge
+labels, and the `overview`, `network` and `dr` pages). If diagrams/architecture.drawio exists it is the diagram; otherwise the per-view files (topology.drawio, network.drawio, dataflow-security.drawio, dr.drawio) are.
+Then `finops/estimate.md`, `reports/iac-gate.json`, and the Terraform in the manifest's
 `iac_path`.
 
 Answer with three lists, most severe first, at most 20 items in total:
