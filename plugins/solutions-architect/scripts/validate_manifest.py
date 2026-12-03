@@ -21,6 +21,10 @@ VIEWS = {"topology", "network", "dataflow-security", "dr"}
 D22_PREFIX = "D22:"
 
 
+def _text(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
 def validate(m, base):
     errors, warnings = [], []
     if m.get("schema") != 1:
@@ -29,6 +33,9 @@ def validate(m, base):
         errors.append("provider must be 'aws' (the only provider in v0.1)")
     if not re.fullmatch(r"[a-z]{2}(-[A-Z]{2})?", str(m.get("language", ""))):
         errors.append("language must look like 'pt-BR' or 'en'")
+    for field in ("system", "owner", "repo", "version"):
+        if field in m and not _text(m[field]):
+            errors.append(f"{field} must be a non-empty string")
     regions = m.get("regions")
     if not isinstance(regions, list) or not regions:
         errors.append("regions must be a non-empty list")
@@ -88,6 +95,9 @@ def validate(m, base):
         comp_ids.add(cid)
         if c.get("decision") not in adr_ids:
             errors.append(f"component {cid} references unknown decision {c.get('decision')}")
+        for field in ("owner", "sla", "runbook"):
+            if field in c and not _text(c[field]):
+                errors.append(f"component {cid}: {field} must be a non-empty string")
         for v in c.get("diagrams", []):
             if v not in VIEWS:
                 errors.append(f"component {cid} lists unknown view {v}")
