@@ -54,6 +54,14 @@ while IFS= read -r s; do grep -qx "$s" "$p/providers/aws/aws4-allowlist.txt" || 
   < <(grep -rhoE 'mxgraph\.aws4\.[A-Za-z0-9_]+' "$p/skills" | sort -u)
 check "every AWS4 shape named in the skills is in the allowlist" $bad
 
+# Current names only: an old name (cloudwatch, group_vpc) is in the allowlist but not in the library.
+bad=0
+while IFS= read -r s; do
+  case "$s" in mxgraph.aws4.group|mxgraph.aws4.groupCenter|mxgraph.aws4.resourceIcon|mxgraph.aws4.productIcon) continue ;; esac
+  grep -q "^$s	" "$p/providers/aws/aws4-library.tsv" || { echo "    not a current AWS4 name: $s"; bad=1; }
+done < <(grep -rhoE 'mxgraph\.aws4\.[A-Za-z0-9_]+' "$p/skills" | sort -u)
+check "every AWS4 shape named in the skills is a current name (aws4-library.tsv)" $bad
+
 bad=0
 while IFS= read -r s; do grep -qx "mxgraph.kubernetes.$s" "$p/providers/kubernetes/kubernetes-allowlist.txt" || { echo "    not in kubernetes allowlist: $s"; bad=1; }; done \
   < <(grep -rhoE 'prIcon=[a-z_0-9]+' "$p/skills" | sed 's/prIcon=//' | sort -u)
