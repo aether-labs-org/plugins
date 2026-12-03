@@ -53,7 +53,7 @@ Tudo fica ligado por um manifest de rastreabilidade versionado no git.
 | D5 | Fonte de preço | **Price List API na v0.1**, sem Pricing Calculator (revisto duas vezes em 2026-09-22; forma final na D21) | §6.2; Pricing Calculator vai para o backlog |
 | D6 | Base de preço | **Preço de lista público** (consequência da D5) | Cenário com descontos e compromissos vai para o backlog |
 | D7 | Draw.io | **Reaproveitar o plugin oficial do draw.io** (`drawio@drawio`, jgraph) + **skill própria de AWS4 + validador**. Forma refinada pela D20 | §6.1 |
-| D8 | Visões obrigatórias | **Topologia AWS, Rede (VPC/AZ/subnets), Fluxo de dados + segurança, DR/multi-região** | 4 arquivos `.drawio` por arquitetura |
+| D8 | Visões obrigatórias | **Topologia AWS, Rede (VPC/AZ/subnets), Fluxo de dados + segurança, DR/multi-região** | 4 arquivos `.drawio` por arquitetura. Substituída pela ADR-0004 (2026-12-03): um `architecture.drawio` com páginas condicionais |
 | D9 | Documentação | **Markdown**; o usuário escolhe o destino | `docs.path` configurável no manifest (padrão `architecture/`); sem conectores de wiki |
 | D10 | Avaliação de qualidade | **Qualitativa (checklist WA)** | O cálculo quantitativo (disponibilidade composta, Service Quotas, FMEA) vai para o backlog |
 | D11 | Compliance v0.1 | **LGPD** e **CIS AWS Foundations** | Referências e sensores dedicados na skill `security` |
