@@ -12,6 +12,14 @@ man="$root/tests/fixtures/sa/manifest/valid/manifest.json"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 
 [ "$(grep -c '^mxgraph\.aws4\.[A-Za-z0-9_]*$' "$allow")" -ge 400 ]; check "allowlist has 400+ aws4 shapes" $?
+SA_PLUGIN_ROOT="$plugin" python3 "$root/tests/python/test_aws4_library.py" >"$tmp/unit.log" 2>&1
+check "aws4 library generator unit tests" $?
+[ "$fail" -eq 0 ] || sed 's/^/    /' "$tmp/unit.log"
+lib="$plugin/providers/aws/aws4-library.tsv"
+[ "$(wc -l < "$lib")" -ge 900 ]; check "aws4 library has 900+ current names" $?
+grep -qx 'mxgraph.aws4.bedrock' "$allow" && grep -qx 'mxgraph.aws4.group_vpc2' "$allow" && grep -qx 'mxgraph.aws4.cloudwatch_2' "$allow"
+check "allowlist has bedrock, group_vpc2 and cloudwatch_2" $?
+[ "$(grep -cP '^mxgraph\.aws4\.(fargate\t#ED7100|aurora\t#C925D1)\t' "$lib")" -eq 2 ]; check "library carries category colours" $?
 for view in topology network dataflow-security dr; do
   python3 "$v" "$fx/$view.drawio" --view "$view" --allowlist "$allow" --manifest "$man" >/dev/null
   check "valid $view view passes" $?
