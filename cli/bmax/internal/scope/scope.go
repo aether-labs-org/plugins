@@ -124,9 +124,16 @@ func Changed(root string, b Base) ([]string, error) {
 
 // BranchBase is the commit a branch gate compares with: BMAX_GUARD_BASE, else
 // the merge-base of HEAD and origin/HEAD, else HEAD. An unborn HEAD returns ""
-// and no error.
+// and no error. BMAX_GUARD_BASE may be a ref (origin/main, a branch): it is returned as the commit it
+// resolves to now, so a result keyed by it changes when the ref moves; a value that does not resolve is
+// returned as it is (the guard then reports that it is not a commit).
 func BranchBase(root string) (string, error) {
 	if v := os.Getenv("BMAX_GUARD_BASE"); v != "" {
+		if out, err := git(root, "rev-parse", "--verify", "--quiet", v+"^{commit}"); err == nil {
+			if s := strings.TrimSpace(string(out)); s != "" {
+				return s, nil
+			}
+		}
 		return v, nil
 	}
 	if !hasHead(root) {

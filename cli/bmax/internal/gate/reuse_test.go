@@ -279,3 +279,125 @@ func TestReusableFollowsStoredPasses(t *testing.T) {
 		t.Fatal("reusable after an edit")
 	}
 }
+
+// A script gets the index bmax's own git calls use as BMAX_GIT_INDEX_FILE, absolute; GIT_INDEX_FILE itself stays
+// stripped so that a git command a test runs elsewhere never writes into the index of the commit.
+func TestScriptSeesBMAXGitIndexFile(t *testing.T) {
+	c, _ := counter(t)
+	e, d := setup(t, fmt.Sprintf("  a: \"printf '%%s\\\\n' \\\"$BMAX_GIT_INDEX_FILE\\\" \\\"${GIT_INDEX_FILE-unset}\\\" > %s\"\n", c), []string{"a"}, "")
+	gateRun(t, e)
+	b, _ := os.ReadFile(c)
+	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+	want := filepath.Join(d, ".git", "index")
+	if len(lines) != 2 || lines[0] != want || lines[1] != "unset" {
+		t.Fatalf("the script saw %q; want BMAX_GIT_INDEX_FILE=%s and GIT_INDEX_FILE unset", lines, want)
+	}
+}
+
+// A hook's GIT_INDEX_FILE (git commit -a hands over index.lock) is passed under the other name, made absolute.
+func TestScriptSeesHookIndexAsBMAXGitIndexFile(t *testing.T) {
+	c, _ := counter(t)
+	e, d := setup(t, fmt.Sprintf("  a: \"printf '%%s\\\\n' \\\"$BMAX_GIT_INDEX_FILE\\\" \\\"${GIT_INDEX_FILE-unset}\\\" > %s\"\n", c), []string{"a"}, "")
+	b, _ := os.ReadFile(filepath.Join(d, ".git", "index"))
+	os.WriteFile(filepath.Join(d, ".git", "index.lock"), b, 0o644)
+	t.Setenv("GIT_INDEX_FILE", ".git/index.lock") // relative, as a hook receives it
+	gateRun(t, e)
+	out, _ := os.ReadFile(c)
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	want := filepath.Join(d, ".git", "index.lock")
+	if len(lines) != 2 || lines[0] != want || lines[1] != "unset" {
+		t.Fatalf("the script saw %q; want BMAX_GIT_INDEX_FILE=%s and GIT_INDEX_FILE unset", lines, want)
+	}
+}
+
+// When the hook's index is not the default one (git commit -a, git commit <paths>) the scripts may read an index the
+// stored PASSes never saw: no lookup, no store, and a hook must not skip the gate.
+func TestGateAltIndexNoLookupNoStore(t *testing.T) {
+	c, n := counter(t)
+	e, d := setup(t, fmt.Sprintf("  a: \"echo x >> %s\"\n", c), []string{"a"}, "")
+	b, _ := os.ReadFile(filepath.Join(d, ".git", "index"))
+	os.WriteFile(filepath.Join(d, ".git", "next-index.lock"), b, 0o644)
+	t.Setenv("GIT_INDEX_FILE", filepath.Join(d, ".git", "next-index.lock"))
+	gateRun(t, e)
+	r := gateRun(t, e)
+	if n() != 2 || r.Scripts[0].ReusedFrom != "" || r.Scripts[0].ReuseKey != "" {
+		t.Fatalf("with another index: ran %d times, reused_from=%q key=%q; want 2 runs and no key", n(), r.Scripts[0].ReusedFrom, r.Scripts[0].ReuseKey)
+	}
+	if got := reuseJSON(d); strings.Contains(got, `"script"`) {
+		t.Fatalf("a gate under another index stored an entry:\n%s", got)
+	}
+	if gate.Reusable(e, "g") {
+		t.Fatal("Reusable under another index")
+	}
+}
+
+// A PASS stored under the default index is not served to a gate that runs under another one.
+func TestGateAltIndexIgnoresStoredPass(t *testing.T) {
+	c, n := counter(t)
+	e, d := setup(t, fmt.Sprintf("  a: \"echo x >> %s\"\n", c), []string{"a"}, "")
+	gateRun(t, e) // stored under the default index
+	b, _ := os.ReadFile(filepath.Join(d, ".git", "index"))
+	os.WriteFile(filepath.Join(d, ".git", "next-index.lock"), b, 0o644)
+	t.Setenv("GIT_INDEX_FILE", filepath.Join(d, ".git", "next-index.lock"))
+	r := gateRun(t, e)
+	if n() != 2 || r.Scripts[0].ReusedFrom != "" {
+		t.Fatalf("a stored PASS was served under another index (ran %d times)", n())
+	}
+}
+
+// GIT_INDEX_FILE naming the default index (a plain `git commit` exports it so) keeps reuse.
+func TestGateDefaultIndexKeepsReuse(t *testing.T) {
+	c, n := counter(t)
+	e, _ := setup(t, fmt.Sprintf("  a: \"echo x >> %s\"\n", c), []string{"a"}, "")
+	t.Setenv("GIT_INDEX_FILE", ".git/index")
+	gateRun(t, e)
+	r := gateRun(t, e)
+	if n() != 1 || r.Scripts[0].ReusedFrom == "" {
+		t.Fatalf("the default index disabled reuse (ran %d times)", n())
+	}
+}
+
+// A failure on the state a PASS was stored for forgets that PASS: the next gate must not serve it.
+func TestGateFreshFailForgetsPass(t *testing.T) {
+	c, n := counter(t)
+	marker := filepath.Join(t.TempDir(), "marker") // outside the repository: the key does not see it
+	e, _ := setup(t, fmt.Sprintf("  a: %q\n", fmt.Sprintf("echo x >> %s; test ! -e %s", c, marker)), []string{"a"}, "")
+	if r := gateRun(t, e); r.Status != result.Pass {
+		t.Fatalf("setup: %s", r.Status)
+	}
+	os.WriteFile(marker, nil, 0o644)
+	e.Fresh = true
+	if r := gateRun(t, e); r.Status != result.Fail {
+		t.Fatalf("--fresh: status %s, want fail", r.Status)
+	}
+	e.Fresh = false
+	r := gateRun(t, e)
+	if r.Status != result.Fail || r.Scripts[0].ReusedFrom != "" || n() != 3 {
+		t.Fatalf("the PASS before the failure was served: status=%s reused_from=%q ran %d times", r.Status, r.Scripts[0].ReusedFrom, n())
+	}
+	if gate.Reusable(e, "g") {
+		t.Fatal("Reusable after a failure")
+	}
+}
+
+// A PASS that needed a retry on the same state says the earlier first-try PASS was luck: forget it too.
+func TestRetriedPassForgetsPass(t *testing.T) {
+	c, n := counter(t)
+	d := t.TempDir()
+	m1, m2 := filepath.Join(d, "m1"), filepath.Join(d, "m2")
+	cmd := fmt.Sprintf("echo x >> %s; if [ -e %s ] && [ ! -e %s ]; then touch %s; exit 1; fi", c, m1, m2, m2)
+	e, _ := setup(t, fmt.Sprintf("  a: { run: %q, retries: 1 }\n", cmd), []string{"a"}, "")
+	if r := gateRun(t, e); r.Scripts[0].Attempts != 1 || r.Status != result.Pass {
+		t.Fatalf("setup: attempts=%d status=%s", r.Scripts[0].Attempts, r.Status)
+	}
+	os.WriteFile(m1, nil, 0o644)
+	e.Fresh = true
+	if r := gateRun(t, e); r.Scripts[0].Attempts != 2 || r.Status != result.Pass {
+		t.Fatalf("--fresh: attempts=%d status=%s, want a PASS on the second attempt", r.Scripts[0].Attempts, r.Status)
+	}
+	e.Fresh = false
+	r := gateRun(t, e)
+	if r.Scripts[0].ReusedFrom != "" || n() != 4 {
+		t.Fatalf("the first-try PASS was served after a retried one: reused_from=%q ran %d times, want 4", r.Scripts[0].ReusedFrom, n())
+	}
+}

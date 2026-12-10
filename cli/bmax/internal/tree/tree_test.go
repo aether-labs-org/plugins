@@ -226,3 +226,79 @@ func TestStatusIgnoresRunDir(t *testing.T) {
 		t.Fatalf("status changed by the evidence directory:\n%q\n%q", before, after)
 	}
 }
+
+// The fingerprint must not depend on how the user configured git's diff: an external diff driver that prints a
+// constant would make two different work trees hash alike.
+func TestFingerprintIgnoresExternalDiff(t *testing.T) {
+	d := repo(t)
+	drv := filepath.Join(t.TempDir(), "drv.sh")
+	if err := os.WriteFile(drv, []byte("#!/bin/sh\necho same\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git(t, d, "config", "diff.external", drv)
+	write(t, d, "a.txt", "two\n")
+	a := tree.Fingerprint(d)
+	write(t, d, "a.txt", "three\n")
+	b := tree.Fingerprint(d)
+	if a.DiffHash == b.DiffHash {
+		t.Fatal("two different work trees gave one fingerprint under diff.external")
+	}
+}
+
+// A textconv filter that prints a constant must not hide an edit either.
+func TestFingerprintIgnoresTextconv(t *testing.T) {
+	d := repo(t)
+	drv := filepath.Join(t.TempDir(), "conv.sh")
+	if err := os.WriteFile(drv, []byte("#!/bin/sh\necho same\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, d, ".gitattributes", "*.txt diff=const\n")
+	git(t, d, "add", ".gitattributes")
+	git(t, d, "commit", "-q", "-m", "attrs")
+	git(t, d, "config", "diff.const.textconv", drv)
+	write(t, d, "a.txt", "two\n")
+	a := tree.Fingerprint(d)
+	write(t, d, "a.txt", "three\n")
+	if b := tree.Fingerprint(d); a.DiffHash == b.DiffHash {
+		t.Fatal("two different work trees gave one fingerprint under a textconv filter")
+	}
+}
+
+// Editing anything changes the fingerprint, including a file git was told to ignore changes of.
+func TestFingerprintSeesSkipWorktreeAndAssumeUnchanged(t *testing.T) {
+	for _, flag := range []string{"--skip-worktree", "--assume-unchanged"} {
+		t.Run(flag, func(t *testing.T) {
+			d := repo(t)
+			git(t, d, "update-index", flag, "a.txt")
+			before := tree.Fingerprint(d)
+			if again := tree.Fingerprint(d); again != before {
+				t.Fatal("not stable")
+			}
+			write(t, d, "a.txt", "edited\n")
+			edited := tree.Fingerprint(d)
+			if edited.DiffHash == before.DiffHash {
+				t.Fatal("an edit of a file flagged " + flag + " did not change the fingerprint")
+			}
+			os.Remove(filepath.Join(d, "a.txt"))
+			if gone := tree.Fingerprint(d); gone.DiffHash == edited.DiffHash || gone.DiffHash == before.DiffHash {
+				t.Fatal("deleting a file flagged " + flag + " did not change the fingerprint")
+			}
+		})
+	}
+}
+
+// With no commit yet the diff against HEAD does not exist: an edit of a file that is in the index must still show.
+func TestFingerprintUnbornSeesWorktreeEditOfIndexedFile(t *testing.T) {
+	d, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	git(t, d, "init", "-q", ".")
+	write(t, d, "a.txt", "one\n")
+	git(t, d, "add", "a.txt")
+	before := tree.Fingerprint(d)
+	write(t, d, "a.txt", "two\n")
+	if after := tree.Fingerprint(d); after.DiffHash == before.DiffHash {
+		t.Fatal("an unstaged edit of an indexed file did not change the fingerprint before the first commit")
+	}
+}

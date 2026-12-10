@@ -91,8 +91,9 @@ test-presence:
 ## Result reuse
 
 A gate does not run a script a second time on the exact same state. Each script has a **key**: the bmax version, OS and
-architecture, HEAD, a digest of the index, the work tree (the diff against HEAD plus the content of untracked files), the base of
-the gate's `changes`, the script's configuration, the files it receives, and the path, size and mtime of every `requires:` binary
+architecture, HEAD, a digest of the index, the work tree (the diff against HEAD plus the content of untracked files and of files
+flagged skip-worktree or assume-unchanged), the base of the gate's `changes` (a ref in `BMAX_GUARD_BASE` counts as the commit it
+resolves to), the script's configuration, the files it receives, and the path, size and mtime of every `requires:` binary
 (a JDK or gitleaks upgrade invalidates it). A PASS is stored under `.agents/run/reuse.json` and reused by any gate (the Stop
 hook, `bmax gate`, the pre-commit and pre-push hooks) while the key is the same and the entry is younger than **24 hours**; the
 output says `PASS (reused from run <id>, <age> ago)` and the JSON result carries `reused_from`. Staging a file, committing or
@@ -105,9 +106,17 @@ What is never reused:
 - a PASS after a retry (it was flaky), a failure, a skip, an error;
 - `merge-check` and `branch-name` (they read the upstream and the branch name, which are not in the key), the commit message check;
 - anything in a repository with `.gitmodules`; anything in a gate run with `bmax gate <name> --fresh` or `BMAX_FRESH=1` (for
-  example `BMAX_FRESH=1 git push`); `bmax run <script>` always runs (its PASS may be stored);
+  example `BMAX_FRESH=1 git push`); `bmax run <script>` always runs and stores nothing: only gates store a PASS;
+- a gate run under another index than `.git/index` (`git commit -a` and `git commit <paths>` hand the hook a temporary one):
+  nothing is looked up and nothing is stored, and the Stop-hook check is false;
 - the PASSes of a gate that changed the work tree: nothing is stored, and the output warns `the gate changed the tree: <paths> -
   add build outputs to .gitignore, or make the script not write`.
+
+A failure, an error or a PASS that needed a retry on the state a PASS was stored for **forgets** that PASS (after a gate, also under
+`--fresh`, and after `bmax run <script>`), so the next gate runs the script again.
+
+Variables that change what a script selects or how it runs (`PYTEST_ADDOPTS`, `MAVEN_ARGS`, `GRADLE_OPTS`, `JAVA_TOOL_OPTIONS`, ...)
+are not in the key: run the gate with `--fresh` when they are set.
 
 The 24 hours cap the age of a verdict against drift outside git (tests that depend on the date, a republished `SNAPSHOT`, a tool
 that is not in `requires:`); the key, `reuse: false` and `--fresh` are what keep a reuse correct. Evidence pruning keeps the run

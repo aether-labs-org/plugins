@@ -104,6 +104,13 @@ func Run(ctx context.Context, e script.Exec, name string) (Result, error) {
 	e.Gate = name
 	e.Changes = scopeBase(g.Changes)
 	out := Result{ID: ev.ID, Name: name, Ceiling: g.Ceiling, StartedAt: started}
+	// A script that failed (or passed only after a retry) on a state a PASS was stored for contradicts that PASS:
+	// forget it, whatever else this run stores, also under --fresh and also when the gate was interrupted.
+	defer func() {
+		if err := reuse.Forget(e.Root, out.Scripts); err != nil {
+			fmt.Fprintf(os.Stderr, "bmax: warning: forgetting a stored result: %v\n", err)
+		}
+	}()
 
 	// The git state is read once and handed to every script; outside a git work tree the scripts read it
 	// themselves, as a lone `bmax run` does.
@@ -175,7 +182,7 @@ func Run(ctx context.Context, e script.Exec, name string) (Result, error) {
 // started from, so nothing is stored when a script changed the tree, when the tree differs at the end from the
 // captured one, when the gate was interrupted or a script errored, or when the gate had no captured state.
 func storable(ctx context.Context, e script.Exec, out Result, start result.Tree) bool {
-	if e.State == nil || len(out.TreeChanged) > 0 || out.TreeChangedMore > 0 || ctx.Err() != nil || !reuse.Enabled(e.Root) {
+	if e.State == nil || e.State.AltIndex || len(out.TreeChanged) > 0 || out.TreeChangedMore > 0 || ctx.Err() != nil || !reuse.Enabled(e.Root) {
 		return false
 	}
 	for _, sr := range out.Scripts {
@@ -200,6 +207,9 @@ func Reusable(e script.Exec, name string) bool {
 		return false
 	}
 	e.State = &st
+	if st.AltIndex {
+		return false // the hook reads another index than the one a stored PASS saw
+	}
 	for _, sid := range g.Scripts {
 		if !e.CanReuse(sid) {
 			return false

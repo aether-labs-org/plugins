@@ -35,7 +35,7 @@ scripts:
     requires: [gitleaks]
     config: [.gitleaks.toml]   # extra rules and real exceptions only: the git modes read what git tracks or stages, never ignored files
   secrets-staged:
-    run: gitleaks git --staged --no-banner --redact --report-format sarif --report-path {report}
+    run: GIT_INDEX_FILE="$BMAX_GIT_INDEX_FILE" gitleaks git --staged --no-banner --redact --report-format sarif --report-path {report}
     format: sarif
     reports: "{report}"
     class: security

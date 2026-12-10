@@ -428,3 +428,62 @@ func TestKeyBuiltinFollowsBranchBase(t *testing.T) {
 		t.Fatal("a command's key must not depend on the branch base")
 	}
 }
+
+func TestForgetDropsFailedAndRetriedKeepsOthers(t *testing.T) {
+	d := repo(t)
+	clock(t)
+	now := reuse.Now()
+	var stored []result.Result
+	for i, k := range []string{"ka", "kb", "kc", "kd"} {
+		stored = append(stored, mkRun(t, d, id(i+1), string(rune('a'+i)), k, result.Pass, 1, now))
+	}
+	if err := reuse.Store(d, "fast", stored); err != nil {
+		t.Fatal(err)
+	}
+	failed := mkRun(t, d, id(5), "a", "ka", result.Fail, 1, now)
+	retried := mkRun(t, d, id(6), "b", "kb", result.Pass, 2, now)
+	nokey := mkRun(t, d, id(7), "c", "", result.Fail, 1, now)
+	reused := mkRun(t, d, id(8), "d", "kd", result.Pass, 1, now)
+	reused.ReusedFrom = id(4)
+	if err := reuse.Forget(d, []result.Result{failed, retried, nokey, reused}); err != nil {
+		t.Fatal(err)
+	}
+	for k, want := range map[string]bool{"ka": false, "kb": false, "kc": true, "kd": true} {
+		if _, ok := reuse.Lookup(d, k, string(rune('a'+int(k[1]-'a')))); ok != want {
+			t.Errorf("entry %s present=%v, want %v", k, ok, want)
+		}
+	}
+	if err := reuse.Forget(d, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// BMAX_GUARD_BASE may name a branch or ref (origin/main): the key holds the commit it resolves to, so a fetch or a
+// commit that moves it changes the key.
+func TestKeyBuiltinFollowsMovedBaseRef(t *testing.T) {
+	d := repo(t)
+	git(t, d, "branch", "basebranch")
+	t.Setenv("BMAX_GUARD_BASE", "basebranch")
+	before := capture(t, d)
+	write(t, d, "b.txt", "two\n")
+	git(t, d, "add", "-A")
+	git(t, d, "commit", "-q", "-m", "second")
+	git(t, d, "branch", "-f", "basebranch", "HEAD")
+	after := capture(t, d)
+	if before.BranchBase == "basebranch" || len(before.BranchBase) != 40 {
+		t.Fatalf("BranchBase = %q, want the commit the ref resolves to", before.BranchBase)
+	}
+	guard := config.Script{ID: "guard", Builtin: "guard"}
+	if key(before, guard) == key(after, guard) {
+		t.Fatal("moving the base ref kept the builtin's key")
+	}
+}
+
+// A value that is not a ref stays as it is: the guard then reports that it is not a commit.
+func TestBranchBaseUnresolvableStaysRaw(t *testing.T) {
+	d := repo(t)
+	t.Setenv("BMAX_GUARD_BASE", "no-such-ref")
+	if got, err := scope.BranchBase(d); err != nil || got != "no-such-ref" {
+		t.Fatalf("BranchBase = %q, %v", got, err)
+	}
+}

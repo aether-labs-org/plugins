@@ -90,7 +90,9 @@ def script(name):
 for name, mode in (("secrets", "git --pre-commit"), ("secrets-staged", "git --staged")):
     body = script(name)
     assert "config: [.gitleaks.toml]" in body, name + " declares config: [.gitleaks.toml]"
-    assert "run: gitleaks " + mode + " " in body, name + " runs gitleaks " + mode
+    # the commit gate may run under git commit -a, whose index is not .git/index: bmax hands it over as BMAX_GIT_INDEX_FILE
+    prefix = "GIT_INDEX_FILE=\"$BMAX_GIT_INDEX_FILE\" " if name == "secrets-staged" else ""
+    assert "run: " + prefix + "gitleaks " + mode + " " in body, name + " runs " + prefix + "gitleaks " + mode
     assert "detect" not in body and "--no-git" not in body, name + " does not read the disk"
     assert "class: security" in body and "format: sarif" in body and "requires: [gitleaks]" in body, name
 gates = dict(re.findall(r"^  (fast|commit): \{ scripts: \[([^\]]*)\]", t, re.M))
@@ -152,6 +154,44 @@ BMAX="$W/bmax"
 (cd "$REPO_ROOT/cli/bmax" && CGO_ENABLED=0 go build -trimpath -buildvcs=false -o "$BMAX" .) 2>&1 | cat
 [ "${PIPESTATUS[0]}" -eq 0 ]; check "bmax builds" $?
 [ -x "$BMAX" ] || finish
+
+# the commit gate under git commit -a and git commit <paths>: git hands the hook an index that is not .git/index, and a
+# scanner reading .git/index sees the old content (a token reached HEAD, and that PASS was then reused for the
+# next commit). Each template's own secrets-staged script runs in a temporary repository whose pre-commit hook runs
+# bmax gate commit. The bmax under test is BMAX_BIN, else the one built above.
+GLC="$(command -v gitleaks || true)"; [ -z "$GLC" ] && [ -x "$HOME/.local/bin/gitleaks" ] && GLC="$HOME/.local/bin/gitleaks"
+if [ -n "$GLC" ]; then
+  BMC="${BMAX_BIN:-$BMAX}"
+  for st in typescript python jvm; do
+    c="$W/commit-$st"; mkdir -p "$c/.agents" "$c/.gitleaksbin"
+    ln -s "$GLC" "$c/.gitleaksbin/gitleaks"
+    python3 -I - "$T/bmax-$st.yml" "$c/.agents/bmax.yml" <<'PY'
+import re, sys
+t = open(sys.argv[1]).read()
+m = re.search(r"^  secrets-staged:\n((?:    .*\n)+)", t, re.M)
+assert m, "secrets-staged"
+open(sys.argv[2], "w").write("version: 1\nguides: []\nscripts:\n  secrets-staged:\n" + m.group(1) + "gates:\n  fast: { scripts: [guard], changes: worktree }\n  commit: { scripts: [guard, secrets-staged], changes: staged }\n  slow: { scripts: [guard], changes: branch }\n")
+PY
+    cp "$T/gitleaks.toml.tmpl" "$c/.gitleaks.toml"
+    printf '.agents/run/\n.gitleaksbin/\n' > "$c/.gitignore"; printf 'hello\n' > "$c/app.txt"
+    (cd "$c" && git init -q . && git config user.email t@t && git config user.name t && git config commit.gpgsign false \
+      && git add -A && git commit -q --no-verify -m seed)
+    printf '#!/bin/sh\nexec "%s" gate commit\n' "$BMC" > "$c/.git/hooks/pre-commit"; chmod +x "$c/.git/hooks/pre-commit"
+    tok="$(python3 -I -c 'import secrets, string; print("".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(40)))')"
+    leak() { printf 'aws_secret_access_key = "%s"\n' "$tok" >> "$c/app.txt"; }
+    head0="$(cd "$c" && git rev-parse HEAD)"
+    leak
+    (cd "$c" && PATH="$c/.gitleaksbin:$PATH" git commit -q -am "leak via -a" >/dev/null 2>&1); rc=$?
+    [ "$rc" -ne 0 ] && [ "$(cd "$c" && git rev-parse HEAD)" = "$head0" ]; check "$st: git commit -am with a token only in the work tree is refused and HEAD does not move" $?
+    (cd "$c" && git add app.txt && PATH="$c/.gitleaksbin:$PATH" git commit -q -m "leak staged" >/dev/null 2>&1); rc=$?
+    [ "$rc" -ne 0 ] && [ "$(cd "$c" && git rev-parse HEAD)" = "$head0" ]; check "$st: the same token after git add + git commit is refused (no wrong PASS reused)" $?
+    (cd "$c" && git reset -q && git checkout -q -- app.txt && printf 'more\n' >> app.txt \
+      && PATH="$c/.gitleaksbin:$PATH" git commit -q -am "clean" >/dev/null 2>&1); rc=$?
+    [ "$rc" -eq 0 ] && [ "$(cd "$c" && git rev-parse HEAD)" != "$head0" ]; check "$st: a clean git commit -am passes" $?
+  done
+else
+  [ -n "${CI:-}" ] && fail "templates: gitleaks is required in CI" || echo "  skip commit-gate fixture: gitleaks not installed"
+fi
 
 # every builtin bmax knows is described in references/gates.md with its with: keys (bmax schema config is the source)
 GATES_MD="$REPO_ROOT/plugins/baymax/skills/harness/references/gates.md"

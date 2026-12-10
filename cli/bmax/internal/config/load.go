@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -147,7 +148,8 @@ func Parse(b []byte) (*Config, error) {
 	}
 	c.Version = raw.Version
 	if raw.ADRDir != "" {
-		c.ADRDir = raw.ADRDir
+		// as git reports paths: slashes, no "./", no doubled or trailing slash ("./docs/adr/" is "docs/adr")
+		c.ADRDir = path.Clean(strings.ReplaceAll(raw.ADRDir, "\\", "/"))
 	}
 	c.ReviewDue = raw.ReviewDue
 	c.Guides = raw.Guides

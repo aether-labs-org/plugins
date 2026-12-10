@@ -7,7 +7,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -27,9 +29,14 @@ func git(root string, args ...string) ([]byte, error) {
 	return out.Bytes(), err
 }
 
+// diffFlags make a diff independent of the user's git configuration: no external diff driver, no textconv filter, no
+// colour. The bytes are what hashes into the fingerprint.
+var diffFlags = []string{"--binary", "--no-ext-diff", "--no-textconv", "--no-color"}
+
 // Fingerprint returns HEAD and a hash of the uncommitted state: the diff
-// against HEAD (or the index before the first commit) plus the content hash of
-// every untracked file. Paths under .agents/run/ (the evidence) are excluded.
+// against HEAD (or, before the first commit, the index and the index against the work tree) plus the content hash
+// of every untracked file, and of every file git was told not to look at (skip-worktree, assume-unchanged), whose
+// edits no diff shows. Paths under .agents/run/ (the evidence) are excluded.
 // Outside a git work tree both fields are empty.
 func Fingerprint(root string) result.Tree {
 	var t result.Tree
@@ -37,21 +44,35 @@ func Fingerprint(root string) result.Tree {
 		return t
 	}
 	exclude := []string{"--", ".", ":(exclude).agents/run"}
-	var diff []byte
+	h := sha256.New()
 	if out, err := git(root, "rev-parse", "-q", "--verify", "HEAD"); err == nil {
 		t.Head = strings.TrimSpace(string(out))
-		diff, _ = git(root, append([]string{"diff", "HEAD", "--binary"}, exclude...)...)
+		diff, _ := git(root, append(append([]string{"diff", "HEAD"}, diffFlags...), exclude...)...)
+		h.Write(diff)
 	} else {
-		diff, _ = git(root, append([]string{"diff", "--cached", "--binary"}, exclude...)...)
+		diff, _ := git(root, append(append([]string{"diff", "--cached"}, diffFlags...), exclude...)...)
+		h.Write(diff)
+		// no HEAD to compare with: the index against the work tree is what an edit of an added file changes
+		wt, _ := git(root, append(append([]string{"diff"}, diffFlags...), exclude...)...)
+		h.Write([]byte("\x00worktree\x00"))
+		h.Write(wt)
 	}
-	h := sha256.New()
-	h.Write(diff)
 
-	if out, err := git(root, "ls-files", "--others", "--exclude-standard", "-z"); err == nil {
-		var paths []string
-		for _, p := range strings.Split(string(out), "\x00") {
-			if p != "" && !strings.HasPrefix(p, runPrefix) {
+	// One listing gives both the untracked files ('?') and the tracked ones git does not look at: 'S' (skip-worktree)
+	// and a lower-case tag (assume-unchanged).
+	if out, err := git(root, "ls-files", "-v", "-z", "--cached", "--others", "--exclude-standard"); err == nil {
+		var paths, hidden []string
+		for _, rec := range strings.Split(string(out), "\x00") {
+			if len(rec) < 3 {
+				continue
+			}
+			tag, p := rec[0], rec[2:]
+			switch {
+			case strings.HasPrefix(p, runPrefix):
+			case tag == '?':
 				paths = append(paths, p)
+			case tag == 'S' || (tag >= 'a' && tag <= 'z'):
+				hidden = append(hidden, p)
 			}
 		}
 		sort.Strings(paths)
@@ -62,6 +83,27 @@ func Fingerprint(root string) result.Tree {
 			h.Write([]byte{0})
 			h.Write([]byte(sums[i]))
 			h.Write([]byte{'\n'})
+		}
+		if len(hidden) > 0 {
+			sort.Strings(hidden)
+			// a path that is not there (a sparse checkout) hashes empty without a process of its own
+			var present []string
+			for _, p := range hidden {
+				if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(p))); err == nil {
+					present = append(present, p)
+				}
+			}
+			byPath := map[string]string{}
+			for i, sum := range hashObjects(root, present) {
+				byPath[present[i]] = sum
+			}
+			for _, p := range hidden {
+				h.Write([]byte("\x00hidden\x00"))
+				h.Write([]byte(p))
+				h.Write([]byte{0})
+				h.Write([]byte(byPath[p]))
+				h.Write([]byte{'\n'})
+			}
 		}
 	}
 	t.DiffHash = hex.EncodeToString(h.Sum(nil))
@@ -121,6 +163,62 @@ type State struct {
 	BranchBase string
 	Changed    []string // scope.Changed(root, b), or scope.Candidates(root) when all
 	Status     string   // Status(root)
+	// IndexFile is the absolute path of the index bmax's own git calls read: the hook's GIT_INDEX_FILE when set
+	// (git commit -a hands over index.lock), else the default index of this work tree. AltIndex is true when the
+	// hook's index is not the default one: a PASS keyed by this state says nothing about what the default index
+	// holds, and the other way round.
+	IndexFile string
+	AltIndex  bool
+}
+
+// IndexFile returns the absolute path of the index bmax's git calls use under root, and whether it is not the
+// default index. GIT_INDEX_FILE (a git hook exports it) wins, made absolute against root; otherwise the default is
+// `git rev-parse --git-path index`, which is per work tree for a linked work tree.
+func IndexFile(root string) (path string, alt bool) {
+	def := defaultIndex(root)
+	env := os.Getenv("GIT_INDEX_FILE")
+	if env == "" {
+		return def, false
+	}
+	if !filepath.IsAbs(env) {
+		env = filepath.Join(root, env)
+	}
+	env = filepath.Clean(env)
+	return env, !sameFile(env, def)
+}
+
+// defaultIndex asks git for the index without the hook's GIT_INDEX_FILE (git would echo it back).
+func defaultIndex(root string) string {
+	cmd := exec.Command("git", "rev-parse", "--git-path", "index")
+	cmd.Dir = root
+	for _, e := range os.Environ() {
+		if !strings.HasPrefix(e, "GIT_INDEX_FILE=") {
+			cmd.Env = append(cmd.Env, e)
+		}
+	}
+	out, err := cmd.Output()
+	p := strings.TrimRight(string(out), "\r\n")
+	if err != nil || p == "" {
+		return filepath.Join(root, ".git", "index")
+	}
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(root, p)
+	}
+	return filepath.Clean(p)
+}
+
+// sameFile compares two paths, resolving symbolic links of their directories (a temporary directory may be a link).
+func sameFile(a, b string) bool {
+	if a == b {
+		return true
+	}
+	resolve := func(p string) string {
+		if d, err := filepath.EvalSymlinks(filepath.Dir(p)); err == nil {
+			return filepath.Join(d, filepath.Base(p))
+		}
+		return p
+	}
+	return resolve(a) == resolve(b)
 }
 
 // Capture reads the state of the work tree under root. All of its git work happens here, once: a gate filters
@@ -159,6 +257,7 @@ func Capture(root string, b scope.Base, all bool) (State, error) {
 	if st.Status, err = Status(root); err != nil {
 		return st, err
 	}
+	st.IndexFile, st.AltIndex = IndexFile(root)
 	return st, nil
 }
 

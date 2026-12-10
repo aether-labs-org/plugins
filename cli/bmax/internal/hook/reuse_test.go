@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aether-labs-org/plugins/cli/bmax/internal/builtin"
+	"github.com/aether-labs-org/plugins/cli/bmax/internal/config"
 	"github.com/aether-labs-org/plugins/cli/bmax/internal/gate"
 	"github.com/aether-labs-org/plugins/cli/bmax/internal/script"
 )
@@ -113,5 +115,32 @@ func TestPreToolUseProtectsReuseJSON(t *testing.T) {
 		if dec := PreToolUse(d, cfg, Payload{Tool: "Bash", Command: c, Cwd: d}, false); dec.Kind != "allow" {
 			t.Errorf("%q: %+v", c, dec)
 		}
+	}
+}
+
+// A failure the hook cannot see in the key (a file outside the repository) must not leave the PASS before it standing.
+func TestStopDoesNotSkipAfterFreshFailure(t *testing.T) {
+	d, _ := project(t)
+	marker := filepath.Join(t.TempDir(), "marker")
+	write(t, d, ".agents/bmax.yml", strings.Replace(bmaxYML, `check: { run: "test ! -e FAIL" }`, `check: { run: "test ! -e `+marker+`" }`, 1))
+	git(t, d, "add", "-A")
+	git(t, d, "commit", "-q", "-m", "marker")
+	cfg, err := config.LoadValid(d, builtin.Default().Validator())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ex := script.Exec{Root: d, Cfg: cfg, BmaxVersion: Version}
+	if r, err := gate.Run(context.Background(), ex, "fast"); err != nil || r.Status != "pass" {
+		t.Fatalf("setup: %v %s", err, r.Status)
+	}
+	write(t, filepath.Dir(marker), "marker", "x")
+	ex.Fresh = true
+	if r, err := gate.Run(context.Background(), ex, "fast"); err != nil || r.Status != "fail" {
+		t.Fatalf("--fresh: %v %s, want fail", err, r.Status)
+	}
+	before := runDirs(t, d)
+	runStop(t, d, false)
+	if after := runDirs(t, d); after == before {
+		t.Fatal("the Stop hook skipped the gate on the strength of a PASS the failure had made stale")
 	}
 }

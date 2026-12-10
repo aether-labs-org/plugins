@@ -214,3 +214,28 @@ func TestUserLevelStaysProtectedWhenHomeIsInsideTheRepository(t *testing.T) {
 		t.Error("a home directory inside the repository (a dotfiles repository) must keep its protection")
 	}
 }
+
+func TestMatchBinaryCache(t *testing.T) {
+	d := repo(t)
+	home, _ := filepath.EvalSymlinks(t.TempDir())
+	t.Setenv("HOME", home)
+	xdg, local := filepath.Join(home, "xdg"), filepath.Join(home, "local")
+	t.Setenv("XDG_CACHE_HOME", xdg)
+	t.Setenv("LOCALAPPDATA", local)
+	s := Load(d, cfg(t), false)
+	for _, p := range []string{
+		filepath.Join(home, ".cache/bmax/0.5.0/bmax"), filepath.Join(home, ".cache/bmax/0.5.0/bmax.verified"),
+		filepath.Join(home, "Library/Caches/bmax/0.5.0/bmax"), filepath.Join(home, "AppData/Local/bmax/0.5.0/bmax"),
+		filepath.Join(xdg, "bmax/0.5.0/bmax.verified"), filepath.Join(local, "bmax/0.5.0/bmax.verified"),
+	} {
+		if _, ok := s.Match(p); !ok {
+			t.Errorf("%s not protected", p)
+		}
+	}
+	if _, ok := s.Match(filepath.Join(home, ".cache/bmaxish/x")); ok {
+		t.Error("a sibling cache directory is not bmax's")
+	}
+	if _, ok := LoadUser().Match(filepath.Join(home, ".cache/bmax/0.5.0/bmax.verified")); !ok {
+		t.Error("the cache is protected outside a harness too")
+	}
+}

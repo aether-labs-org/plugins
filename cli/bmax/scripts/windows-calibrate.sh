@@ -12,7 +12,8 @@
 #   bash <path to>/windows-calibrate.sh -n 50      # more samples, a steadier median
 # Send back the whole output (it is a few lines of "label<TAB>median ms", plus the machine and tool versions).
 #
-# It changes nothing in the repository, apart from the evidence `bmax gate fast` stores under .agents/run/. The gate and the
+# It changes nothing in the repository, apart from the evidence `bmax gate fast` stores under .agents/run/ (run with BMAX_FRESH=1, so
+# a reused PASS does not stand in for the run). The gate and the
 # count of untracked files are measured once: they are the rows that grow with the repository.
 set -u
 
@@ -99,7 +100,8 @@ row "wrapper: bmax version (ms)" "$(median_ms sh .agents/bin/bmax version)"
 row "hook: PreToolUse, Read payload (ms)" "$(median_ms pretooluse)"
 echo "# once, they grow with the repository"
 t0=$(now_us)
-sh .agents/bin/bmax gate fast >/dev/null 2>&1
+# BMAX_FRESH=1 keeps a reused PASS from standing in for the run (an engine before 0.6.0 ignores it)
+BMAX_FRESH=1 sh .agents/bin/bmax gate fast >/dev/null 2>&1
 code=$?
 t1=$(now_us)
 row "gate fast (ms, exit $code)" "$(((t1 - t0) / 1000))"

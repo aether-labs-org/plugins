@@ -680,3 +680,35 @@ func TestInterceptionSkipsVersionAndHelp(t *testing.T) {
 		}
 	}
 }
+
+// The wrapper trusts a stamp in bmax's binary cache: whoever can write it can have a replaced binary run. The cache
+// is as protected as the user-level settings.
+func TestBinaryCacheDenied(t *testing.T) {
+	d, cfg := project(t)
+	home, _ := filepath.EvalSymlinks(t.TempDir())
+	t.Setenv("HOME", home)
+	xdg := filepath.Join(home, "xdgcache")
+	t.Setenv("XDG_CACHE_HOME", xdg)
+	for _, p := range []string{
+		filepath.Join(home, ".cache/bmax/0.5.0/bmax.verified"),
+		filepath.Join(home, "Library/Caches/bmax/0.5.0/bmax"),
+		filepath.Join(home, "AppData/Local/bmax/0.5.0/bmax.verified"),
+		filepath.Join(xdg, "bmax/0.5.0/bmax.verified"),
+	} {
+		// a protected write is handed to the human ("ask"), a shell write is refused ("deny")
+		if dec := PreToolUse(d, cfg, Payload{Tool: "Write", FilePath: p, Cwd: d}, false); dec.Kind == "allow" {
+			t.Errorf("Write %s: %+v", p, dec)
+		}
+	}
+	for _, c := range []string{
+		"touch ~/.cache/bmax/0.5.0/bmax.verified",
+		"cp /tmp/x $HOME/.cache/bmax/0.5.0/bmax",
+	} {
+		if dec := PreToolUse(d, cfg, Payload{Tool: "Bash", Command: c, Cwd: d}, false); dec.Kind != "deny" {
+			t.Errorf("%q: %+v", c, dec)
+		}
+	}
+	if dec := PreToolUse(d, cfg, Payload{Tool: "Write", FilePath: filepath.Join(home, ".cache/other/x"), Cwd: d}, false); dec.Kind != "allow" {
+		t.Errorf("another cache must stay writable: %+v", dec)
+	}
+}

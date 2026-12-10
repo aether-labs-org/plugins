@@ -281,9 +281,10 @@ func (e Exec) scopeFiles(s config.Script) ([]string, error) {
 var neverReused = map[string]bool{"merge-check": true, "branch-name": true, "commit-message": true}
 
 // reusable reports whether a PASS of s can be stored and looked up: a captured state, a script that did not opt
-// out, no extra arguments (they change the command), no submodules, and not a lone measure or commit-msg run.
+// out, no extra arguments (they change the command), no submodules, not a lone measure or commit-msg run, and an
+// index that is the default one (a hook that hands over another, as git commit -a does, is never served or stored).
 func (e Exec) reusable(s config.Script, extra []string) bool {
-	return e.State != nil && e.measure == nil && e.CommitMsgFile == "" && len(extra) == 0 &&
+	return e.State != nil && !e.State.AltIndex && e.measure == nil && e.CommitMsgFile == "" && len(extra) == 0 &&
 		s.Reusable() && !neverReused[s.Builtin] && reuse.Enabled(e.Root)
 }
 
@@ -344,6 +345,20 @@ type attemptOut struct {
 	findings    []result.Finding
 	parsed      bool
 	rawCounts   map[string]int // findings per file before exceptions and baseline
+}
+
+// childEnv is the environment of a script: bmax's own plus BMAX_GIT_INDEX_FILE, the absolute path of the index
+// bmax's git calls use. run strips GIT_INDEX_FILE itself (a git command a test runs elsewhere must not write into
+// the index of the commit), so a script that scans the staged content, as gitleaks git --staged does, reads this
+// one: `GIT_INDEX_FILE="$BMAX_GIT_INDEX_FILE" gitleaks git --staged ...`.
+func (e Exec) childEnv() []string {
+	var idx string
+	if e.State != nil && e.State.IndexFile != "" {
+		idx = e.State.IndexFile
+	} else {
+		idx, _ = tree.IndexFile(e.Root)
+	}
+	return append(os.Environ(), "BMAX_GIT_INDEX_FILE="+idx)
 }
 
 func (e Exec) argBudget() int {
@@ -420,7 +435,7 @@ func (e Exec) attempt(ctx context.Context, s config.Script, files, extra []strin
 			argv = Command(s, batch, extra, report)
 		}
 		endSpawn := trace.Span("spawn")
-		o := run.Run(ctx, run.Spec{Argv: argv, Dir: e.Root, Timeout: s.Timeout}, w)
+		o := run.Run(ctx, run.Spec{Argv: argv, Dir: e.Root, Env: e.childEnv(), Timeout: s.Timeout}, w)
 		endSpawn(fmt.Sprintf("batch %d/%d files=%d", bi+1, len(batches), len(batch)))
 		st, summary, code := result.Classify(o, "bash", s.Timeout)
 		if st == result.Fail && code != nil && *code == 127 && len(s.Requires) == 0 && s.Exec == "" {

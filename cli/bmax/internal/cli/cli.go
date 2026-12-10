@@ -74,7 +74,10 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprint(stderr, usage)
 		return ExitUsage
 	}
-	defer trace.Span("cmd " + strings.Join(args, " "))()
+	if trace.Enabled() {
+		// the command line may hold a secret (bmax run -- curl -H "Authorization: ..."): the trace file is not evidence
+		defer trace.Span("cmd " + redact.New(os.Environ()).String(strings.Join(args, " ")))()
+	}
 	switch args[0] {
 	case "version":
 		fmt.Fprintf(stdout, "bmax %s\n", Version)
@@ -258,7 +261,8 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 	if timeout == 0 {
 		timeout = run.DefaultTimeout
 	}
-	out := run.Run(ctx, run.Spec{Argv: ra.argv, Dir: rootDir, Timeout: timeout}, w)
+	idx, _ := tree.IndexFile(rootDir)
+	out := run.Run(ctx, run.Spec{Argv: ra.argv, Dir: rootDir, Env: append(os.Environ(), "BMAX_GIT_INDEX_FILE="+idx), Timeout: timeout}, w)
 	if err := w.Close(); err != nil {
 		fmt.Fprintf(stderr, "bmax: writing the log: %v\n", err)
 	}
@@ -322,33 +326,27 @@ func cmdRunScript(rootDir string, ra runArgs, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	ex := script.Exec{Root: rootDir, Cfg: cfg, Changes: scope.Worktree, All: ra.all, NoLookup: true, BmaxVersion: Version}
-	var start result.Tree
 	if st, err := tree.Capture(rootDir, ex.Changes, ex.All); err == nil {
-		ex.State, start = &st, st.Tree
+		ex.State = &st
 	}
 	res, err := ex.Script(ctx, ra.script, ra.argv)
 	if err != nil {
 		fmt.Fprintf(stderr, "bmax: %v\n", err)
 		return ExitError
 	}
-	storeRunPass(rootDir, res, start)
+	forgetRun(rootDir, res)
 	return printResult(rootDir, res, ra.json, stdout, stderr)
 }
 
-// storeRunPass keeps the PASS of a lone `bmax run <script>` for reuse by a later gate, when the tree is as the run
-// found it. The gate lock serialises it with a gate that writes the same file; a gate in progress that holds the
-// lock for longer than a moment just means nothing is stored.
-func storeRunPass(rootDir string, res result.Result, start result.Tree) {
-	if res.ReuseKey == "" || res.Status != result.Pass || tree.Fingerprint(rootDir) != start {
-		return
+// forgetRun drops the stored PASS a failed (or retried) `bmax run <script>` contradicts. The gate lock serialises it with
+// a gate that writes the same file; a gate that holds it for longer than a moment is not waited for: it reads the file again
+// when it stores, so the removal still stands.
+func forgetRun(rootDir string, res result.Result) {
+	if release, err := gate.Acquire(rootDir, 2*time.Second); err == nil {
+		defer release()
 	}
-	release, err := gate.Acquire(rootDir, 2*time.Second)
-	if err != nil {
-		return
-	}
-	defer release()
-	if err := reuse.Store(rootDir, "", []result.Result{res}); err != nil {
-		fmt.Fprintf(os.Stderr, "bmax: warning: storing a reusable result: %v\n", err)
+	if err := reuse.Forget(rootDir, []result.Result{res}); err != nil {
+		fmt.Fprintf(os.Stderr, "bmax: warning: forgetting a stored result: %v\n", err)
 	}
 }
 

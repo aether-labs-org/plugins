@@ -178,6 +178,40 @@ func Store(root, gate string, results []result.Result) error {
 		}
 		s.Entries[r.ReuseKey] = entry{Script: r.Script, Gate: gate, Run: r.ID, End: end.UTC()}
 	}
+	return write(root, s)
+}
+
+// Forget deletes the stored entry of every result that has a ReuseKey and did not pass cleanly: a status other than
+// pass, or a pass that needed a retry. The entry is for the same key, that is the same state and script, so what it
+// stands for was just contradicted (a failure the key cannot see: a file outside the repository, the clock, the
+// network; or a flaky test). Without it the next gate would serve the old PASS. A gate calls it after every run,
+// whatever it stored, and `bmax run <script>` calls it for its result. The caller holds the gate lock when it can.
+func Forget(root string, results []result.Result) error {
+	var keys []string
+	for _, r := range results {
+		if r.ReuseKey != "" && r.ReusedFrom == "" && (r.Status != result.Pass || r.Attempts > 1) {
+			keys = append(keys, r.ReuseKey)
+		}
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	s := read(root)
+	dropped := false
+	for _, k := range keys {
+		if _, ok := s.Entries[k]; ok {
+			delete(s.Entries, k)
+			dropped = true
+		}
+	}
+	if !dropped {
+		return nil
+	}
+	return write(root, s)
+}
+
+// write stores s atomically: a temporary file in the same directory, then a rename.
+func write(root string, s store) error {
 	b, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
 		return err

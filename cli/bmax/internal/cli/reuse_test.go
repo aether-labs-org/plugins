@@ -52,10 +52,34 @@ func TestRunScriptAlwaysRuns(t *testing.T) {
 			t.Fatalf("run %d: rc=%d ran=%d out=%q", i, rc, n(), out)
 		}
 	}
-	// a PASS of `bmax run` may be stored: the gate that follows on the same state reuses it
+	// only gates store a PASS: the gate that follows runs the script itself and is the one to store it
 	out, _, rc := run("gate", "extra")
-	if rc != 0 || n() != 2 || !strings.Contains(out, "reused from run") {
-		t.Fatalf("gate after run: rc=%d ran=%d out=%q", rc, n(), out)
+	if rc != 0 || n() != 3 || strings.Contains(out, "reused") {
+		t.Fatalf("gate after run: rc=%d ran=%d out=%q (a bmax run must not store)", rc, n(), out)
+	}
+	out, _, rc = run("gate", "extra")
+	if rc != 0 || n() != 3 || !strings.Contains(out, "reused from run") {
+		t.Fatalf("second gate: rc=%d ran=%d out=%q", rc, n(), out)
+	}
+}
+
+// A FAIL of `bmax run <script>` on the state a gate stored a PASS for forgets that PASS.
+func TestRunFailForgetsPass(t *testing.T) {
+	r := repo(t)
+	c := filepath.Join(t.TempDir(), "count")
+	marker := filepath.Join(t.TempDir(), "marker")
+	writeBmax(t, r, strings.Replace(minimalBmax, `lint: "true"`, fmt.Sprintf(`lint: "echo x >> %s; test ! -e %s"`, c, marker), 1))
+	ran := func() int { b, _ := os.ReadFile(c); return strings.Count(string(b), "\n") }
+	if _, errb, rc := run("gate", "extra"); rc != 0 {
+		t.Fatalf("setup gate: rc=%d %s", rc, errb)
+	}
+	os.WriteFile(marker, nil, 0o644)
+	if _, _, rc := run("run", "lint"); rc != 1 {
+		t.Fatalf("run with the marker: rc=%d, want 1", rc)
+	}
+	out, _, rc := run("gate", "extra")
+	if rc != 1 || ran() != 3 || strings.Contains(out, "reused") {
+		t.Fatalf("the PASS before the failed run was served: rc=%d ran=%d out=%q", rc, ran(), out)
 	}
 }
 

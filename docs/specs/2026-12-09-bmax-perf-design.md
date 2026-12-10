@@ -148,8 +148,18 @@ little of its log. No goroutine.
 ### B. Result reuse
 
 **State of a gate**, computed once when the gate starts: HEAD, a digest of the index (`git ls-files -s -z`), the
-worktree digest the fingerprint already computes (diff against HEAD plus untracked file hashes), and the base commit of the
-gate's `changes`.
+worktree digest the fingerprint already computes (diff against HEAD plus untracked file hashes, with the diff taken without
+external drivers or textconv filters, plus the content of files flagged skip-worktree or assume-unchanged, whose edits no diff
+shows; before the first commit also the diff of the index against the work tree), and the base commit of the gate's `changes`
+(`BMAX_GUARD_BASE` may be a ref: it enters the key as the commit it resolves to).
+
+**The index of the commit.** A hook of `git commit -a` or `git commit <paths>` runs with `GIT_INDEX_FILE` pointing to a
+temporary `index.lock`, not `.git/index`. bmax's own git calls see it (the key describes it), but `gitenv.Strip` removes it from
+scripts, so a scanner of the staged content read the old index: a token reached HEAD, and that wrong PASS was then reused for a
+later `git add` + `git commit`. Every script now receives `BMAX_GIT_INDEX_FILE`, the absolute path of the index bmax's git
+calls use (the hook's, made absolute against the root, else the default index of the work tree), and `GIT_INDEX_FILE` itself
+stays stripped (a git command a test runs elsewhere must never write into the commit's index). When the hook's index is not the
+default one nothing is looked up or stored for that gate run, and `gate.Reusable` is false.
 
 **Key of a script**: sha256 of the bmax version, OS and architecture, the gate state, the script id, the canonical JSON of
 the resolved script configuration, the sorted list of files passed to it (when it receives files), and the path, size and
@@ -162,8 +172,8 @@ newest runs, 200 MB) keeps the run behind the newest stored PASS of each script 
 
 **Used**: a gate (manual or from a hook) looks up each script before running it. A hit needs an entry younger than 24
 hours whose run still exists, with status PASS and the same key in its `meta.json`. The script is reported as
-`PASS (reused from run <id>, <age> ago)`, in text and JSON (`reused_from`). `bmax run <script>` always executes, and
-its PASS may be stored.
+`PASS (reused from run <id>, <age> ago)`, in text and JSON (`reused_from`). `bmax run <script>` always executes and stores nothing: only gates store a PASS (a lone run
+would also have to key on arguments and environment the gate never sees). Its FAIL still forgets (below).
 
 **Why 24 hours** (chosen by the human, 2026-12-09, over 30 minutes and no limit): the limit is not what keeps a reuse
 correct; the key, `reuse: false` and `--fresh` are. It caps the age of a PASS against slow drift outside git: tests that
@@ -178,6 +188,11 @@ ran with `--fresh` or `BMAX_FRESH=1` (for example `BMAX_FRESH=1 git push`).
 **Stop hook**: it skips when every script of the fast gate has a valid entry, instead of comparing with
 `stop-state.json`'s green fingerprint. The failure relayed last stays remembered as today.
 
+**Forgetting**: a failure, an error or a PASS that needed a retry, on a state a PASS was stored for, deletes that entry
+(`reuse.Forget`, after every gate run, also under `--fresh`, and after `bmax run <script>`): a failure the key cannot see (a
+file outside the repository, the clock, the network) must not leave the earlier PASS to be served by the next gate or by the
+Stop hook.
+
 **Protection**: the PreToolUse hook denies edits to `.agents/run/reuse.json`. A forged entry also needs a forged run
 directory with a matching `meta.json`: friction with evidence, as the rest of the harness.
 
@@ -191,6 +206,9 @@ directory with a matching `meta.json`: friction with evidence, as the rest of th
 | Slow drift: tests that depend on the date, `SNAPSHOT` or `:latest` republished | 24 hour limit |
 | A tool upgraded outside the repository | `requires:` binaries in the key; a tool not declared there is not tracked (documented) |
 | `JAVA_HOME` switched without changing `PATH` | Not in the key (the environment differs between hooks and the agent's shell and would prevent every hit); `--fresh`; 24 hour limit |
+| Variables that change what a run selects or how it behaves (`PYTEST_ADDOPTS`, `MAVEN_ARGS`, `GRADLE_OPTS`, `JAVA_TOOL_OPTIONS`, ...) | Not in the key, for the same reason; run the gate with `--fresh` when they are set; 24 hour limit |
+| A failure on a state with a stored PASS (a file outside the repository, the clock) | The failure forgets the PASS (`reuse.Forget`) |
+| `git commit -a` / `git commit <paths>`: the hook's index is a temporary one | `BMAX_GIT_INDEX_FILE` for scripts; no lookup and no store under a non-default index |
 | A flaky test passed by luck | A PASS after a retry is not stored; a first-try lucky PASS is reused while the state stays identical, 24 hours at most |
 | A gate that changes the tree | Nothing is stored (part C) |
 | Submodule with changes inside | No reuse when `.gitmodules` exists |
@@ -208,6 +226,9 @@ about five git processes per script with one, and turns D3 into a visible messag
 `git diff --name-only -z <base>` (worktree against the base, staged and unstaged, deletions included) runs once.
 `acceptedADRs` examines only the accepted ADRs in that set, and `strictness` only the strictness files in it. A file
 outside the diff is identical to the base, so the verdict cannot change; the existing guard tests must pass unchanged.
+`adr_dir` is normalised when the configuration is read (a leading `./` and a trailing slash are dropped), so the prefix match
+sees the paths git reports. The diff trusts git's stat cache: a same-size edit that restores the mtime (possible on Windows)
+is not seen, which is friction with evidence, not a boundary (`protection.md`).
 
 ### E. Wrapper
 
@@ -217,6 +238,11 @@ which counts as "changed", so the wrapper verifies the full sum on every call: s
 `/usr/bin/find` when it exists, so `C:\Windows\System32\find.exe` cannot shadow it. The stamp is also written after a fresh
 download. Measured on Debian: 5 ms per call (was 33), 7 ms for the PreToolUse hook (was 35); `cp -p` and `touch -r` swaps
 are refused. On alpine: 33 ms (full verification).
+
+What the stamp does not stop: whoever can write the cache directory can rewrite the stamp and the binary together, so the
+PreToolUse hook protects bmax's binary cache (`~/.cache/bmax`, `$XDG_CACHE_HOME/bmax`, `~/Library/Caches/bmax`,
+`%LOCALAPPDATA%\bmax`) from the agent. On Windows the ChangeTime can be set through the native API (`touch` and `cp -p` cannot);
+on a filesystem with coarse timestamps a swap in the same tick as the stamp is not seen.
 
 The engine prototype lives in `cli/bmax/wrapper/bmax`; both protected copies change at release, with the human's
 confirmation.
@@ -235,8 +261,9 @@ confirmation.
   `-Dsurefire.rerunFailingTestsCount=1` with `retries: 0`. The extension applies to every Maven run (CI, IDE); to verify
   while building: keep it disabled in the configuration and enable it in the bmax command
   (`-Dmaven.build.cache.enabled=true`). If that does not work, the harness skill asks before enabling it for everyone.
-- **Secrets** (all templates; chosen by the human, 2026-12-09): the commit gate runs `gitleaks git --staged` (exactly what
-  enters history), the fast gate `gitleaks git --pre-commit` (unstaged changes to tracked files). Ignored files are never
+- **Secrets** (all templates; chosen by the human, 2026-12-09): the commit gate runs `gitleaks git --staged` (the content staged
+  for the commit; under `git commit -a` it reads the commit's temporary index through `GIT_INDEX_FILE="$BMAX_GIT_INDEX_FILE"`,
+  see part B), the fast gate `gitleaks git --pre-commit` (unstaged changes to tracked files). Ignored files are never
   read, so the allow-list of ignored directories in `gitleaks.toml.tmpl` and its `discover.sh` input are no longer needed
   (the file stays for real exceptions). Gap, documented: a secret in a new untracked file is caught when it is staged, at
   the commit gate. To verify while building: the SARIF report flags in `git` mode. This repository's own `bmax.yml` changes
