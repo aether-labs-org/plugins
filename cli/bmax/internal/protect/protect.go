@@ -34,7 +34,9 @@ type Set struct {
 	user          []rule // absolute paths outside the repository
 }
 
-var engineRules = []string{".agents/bmax.yml", ".agents/bmax.lock", ".agents/bin/**", ".agents/baselines/**", ".agents/githooks/**"}
+// .agents/run/reuse.json is the store of reusable PASSes: a forged entry is a forged verdict, so it is as protected
+// as the engine (the rest of .agents/run is local state the agent may write).
+var engineRules = []string{".agents/bmax.yml", ".agents/bmax.lock", ".agents/bin/**", ".agents/baselines/**", ".agents/githooks/**", ".agents/run/reuse.json"}
 
 var agentRules = []string{
 	".claude/settings.json", ".claude/settings.local.json", ".claude/agents/baymax-reviewer.md",

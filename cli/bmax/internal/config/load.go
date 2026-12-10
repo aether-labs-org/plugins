@@ -29,6 +29,7 @@ type rawScript struct {
 	Reports    string         `yaml:"reports"`
 	Files      string         `yaml:"files"`
 	PassFiles  *bool          `yaml:"pass_files"`
+	Reuse      *strictBool    `yaml:"reuse"`
 	Timeout    string         `yaml:"timeout"`
 	Retries    int            `yaml:"retries"`
 	Class      string         `yaml:"class"`
@@ -41,6 +42,18 @@ type rawScript struct {
 	Requires   []string       `yaml:"requires"`
 	Config     []string       `yaml:"config"`
 	Exceptions []Exception    `yaml:"exceptions"`
+}
+
+// strictBool is a boolean that must be written as true or false: yaml also reads the strings "no" and "off" as
+// false, and a mistyped opt-out must be an error, not a silent choice.
+type strictBool bool
+
+func (b *strictBool) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind != yaml.ScalarNode || n.ShortTag() != "!!bool" {
+		return fmt.Errorf("line %d: must be true or false", n.Line)
+	}
+	*b = strictBool(strings.EqualFold(n.Value, "true"))
+	return nil
 }
 
 type rawGate struct {
@@ -191,6 +204,10 @@ func loadScripts(c *Config, n *yaml.Node, issues *[]Issue) {
 			}
 			s.Run, s.Builtin, s.Exec, s.With = rs.Run, rs.Builtin, rs.Exec, rs.With
 			s.Format, s.Pattern, s.Reports, s.Files, s.PassFiles = rs.Format, rs.Pattern, rs.Reports, rs.Files, rs.PassFiles
+			if rs.Reuse != nil {
+				b := bool(*rs.Reuse)
+				s.Reuse = &b
+			}
 			s.Retries, s.Class, s.Baseline, s.Guidance, s.Decision = rs.Retries, rs.Class, rs.Baseline, rs.Guidance, rs.Decision
 			s.Doc, s.Exemplar, s.Legacy = rs.Doc, rs.Exemplar, rs.Legacy
 			s.Requires, s.Config, s.Exceptions = rs.Requires, rs.Config, rs.Exceptions

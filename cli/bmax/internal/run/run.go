@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/aether-labs-org/plugins/cli/bmax/internal/gitenv"
+	"github.com/aether-labs-org/plugins/cli/bmax/internal/trace"
 )
 
 const (
@@ -143,7 +144,9 @@ func Run(ctx context.Context, s Spec, out io.Writer) (o Outcome) {
 	}
 
 	// The main process is gone: nothing else of the group may keep running.
-	killGroup(o.pgid)
+	endKill := trace.Span("killGroup")
+	reapGroup(o.pgid)
+	endKill()
 
 	select {
 	case <-copyDone:

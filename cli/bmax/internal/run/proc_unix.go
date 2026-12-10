@@ -14,6 +14,9 @@ func setGroup(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: t
 // termGroup asks every process of the group to stop.
 func termGroup(pgid int) { _ = syscall.Kill(-pgid, syscall.SIGTERM) }
 
+// reapGroup kills what is left of the group once its leader exited: a background child must not outlive the run.
+func reapGroup(pgid int) { killGroup(pgid) }
+
 // killGroup kills every process of the group.
 func killGroup(pgid int) { _ = syscall.Kill(-pgid, syscall.SIGKILL) }
 

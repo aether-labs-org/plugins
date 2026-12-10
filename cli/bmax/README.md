@@ -22,7 +22,7 @@ exit code, a parser or a baseline, never from a model.
 | --- | --- |
 | `bmax run [--all] <script> [-- extra args]` | One declared script. Extra arguments are appended, each as one word. `--all` runs it over every tracked or untracked (not ignored) candidate file, as `bmax gate <name> --all` does, instead of the changed ones. |
 | `bmax run [--timeout D] [--json] -- <command...>` | Any command: capture, verdict from the exit code, generic reduction. |
-| `bmax gate <name> [--all] [--json]` | The gate's scripts, in order, under a lock. `--all` passes every tracked or untracked (not ignored) file instead of the changed ones. |
+| `bmax gate <name> [--all] [--fresh] [--json]` | The gate's scripts, in order, under a lock. `--all` passes every tracked or untracked (not ignored) file instead of the changed ones. `--fresh` runs every script even where a stored PASS could be reused (see [Result reuse](#result-reuse)). |
 | `bmax show <id> [--failures \| --full \| --json]` | A stored run or gate. |
 | `bmax measure <script>` | Per-file counts as a TSV baseline on stdout. Never writes a file. |
 | `bmax validate` | Strict validation of `bmax.yml`. Silent and exit 0 when valid; one line per issue and exit 3 otherwise. |
@@ -52,6 +52,11 @@ execs it. `BMAX_BINARY` (verified against the lock too) and `BMAX_RELEASE_URL` (
 source. In hook mode the wrapper never downloads: without a verified binary it answers `ask` (`deny`
 under `bypassPermissions`/`dontAsk`) for PreToolUse and a non-blocking notice for Stop.
 
+After a binary is verified the wrapper writes a stamp beside it (`bmax.verified`) and skips the sha256 while the
+binary's ctime is older than the stamp (`find -cnewer`): about 6 ms per call instead of 30 on Linux. `cp -p` and
+`touch -r` cannot set a ctime back, so a swapped binary is hashed again and refused. Busybox `find` has no
+`-cnewer`: there every call hashes the binary (about 45 ms on Alpine); `apk add findutils` gives the fast path.
+
 ### Which repository a command works on
 
 The wrapper of a repository (`.agents/bin/bmax`) exports `BMAX_ROOT=<that repository>`, overriding any inherited value; the plugin's
@@ -72,11 +77,38 @@ make -C cli/bmax lock VERSION=0.5.0     # prints a bmax.lock from dist/SHA256SUM
 Releases are tags `cli/bmax/vX.Y.Z` (pre-releases `-rc.N`) pushed by the owner;
 `.github/workflows/release-bmax.yml` tests, builds, attests and publishes them.
 
+## Result reuse
+
+A gate does not run a script again on the exact same state. A script's **key** is the sha256 of the bmax version, the OS and
+architecture, HEAD, a digest of the index (`git ls-files -s`), the work tree (the diff against HEAD plus the content hash of
+every untracked file), the base commit of the gate's `changes`, the resolved script configuration, the files the script
+receives, and the path, size and mtime of every `requires:` binary as `PATH` resolves it. A PASS is recorded in
+`.agents/run/reuse.json` (and the key in the run's `meta.json`); any gate, from the Stop hook, the git hooks or `bmax gate`,
+that finds an entry for the key younger than 24 hours, whose run still exists and says pass, prints `PASS (reused from run
+<id>, <age> ago)` instead of running the script (`reused_from` in `--json`). Staging, committing or editing anything changes
+the key.
+
+- Never reused: a script with `reuse: false` (for inputs git does not see: integration tests, an SCA scanner with its own
+  advisory database; turning it back on is a guard loosening), a PASS after a retry, a failure, `merge-check`, `branch-name`,
+  anything in a repository with `.gitmodules`, anything in a gate run with `bmax gate <name> --fresh` or `BMAX_FRESH=1`
+  (for example `BMAX_FRESH=1 git push`). `bmax run <script>` always executes; its PASS may be stored.
+- Nothing is stored by a gate that changed the work tree, was interrupted, or had a script that errored. The gate then names up
+  to ten of the changed paths: `warning: the gate changed the tree: <paths> - add build outputs to .gitignore, or make the
+  script not write`.
+- The Stop hook skips when every script of the `fast` gate would be reused, so a gate the agent ran just before stopping is
+  not run a second time. The same holds for `pre-push` after `bmax gate slow`.
+- Evidence pruning keeps the run behind the newest stored PASS of each script and gate. `.agents/run/reuse.json` is among the
+  protected files: a forged entry would also need a run directory with a matching `meta.json`.
+
+`BMAX_TRACE=<file>` appends one line per phase (`pid`, phase, milliseconds, detail) to the file: a diagnostic of where a gate
+spends its time. `scripts/windows-calibrate.sh` (run it from a repository with a harness, in Git Bash on Windows) measures
+the cost of a process, of the wrapper, of the PreToolUse hook and of the fast gate on the machine, before and after a release.
+
 ## Evidence
 
 Each run is stored in `.agents/run/runs/<id>/` (`<id>` is `YYYYMMDD-HHMMSS-<4 hex>`): `meta.json` (the
 result, the same document as `--json`), `output.log` and copies of the declared reports; a gate adds a
-`gate.json`. At most 50 runs and 200 MB are kept. The directory is local: never commit it. Redaction is best
+`gate.json`. The log is written in chunks of about 64 KB, or when 250 ms passed since the last write, so a killed bmax loses little of it. At most 50 runs and 200 MB are kept. The directory is local: never commit it. Redaction is best
 effort: secret-looking environment values, AWS keys, GitHub tokens, JWTs and private-key blocks become
 `‹redacted›` in the log, in `meta.json` and on stdout.
 

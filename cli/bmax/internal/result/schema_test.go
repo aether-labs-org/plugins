@@ -28,7 +28,7 @@ func TestJSONSchemaMatchesResult(t *testing.T) {
 	if err := json.Unmarshal(b, &schema); err != nil {
 		t.Fatal(err)
 	}
-	enc, err := json.Marshal(result.Result{Baseline: &result.Baseline{}})
+	enc, err := json.Marshal(result.Result{Baseline: &result.Baseline{}, ReuseKey: "k", ReusedFrom: "r"}) // the omitempty fields set, so that their keys are compared too
 	if err != nil {
 		t.Fatal(err)
 	}

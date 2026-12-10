@@ -94,6 +94,11 @@ type Result struct {
 	TimeoutMS   int64     `json:"timeout_ms"`
 	StartedAt   time.Time `json:"started_at"`
 	FinishedAt  time.Time `json:"finished_at"`
+
+	// ReuseKey is the key under which a PASS of this run may be reused (see package reuse); ReusedFrom is the run
+	// a result was taken from, set only on a result that was reused instead of executed.
+	ReuseKey   string `json:"reuse_key,omitempty"`
+	ReusedFrom string `json:"reused_from,omitempty"`
 }
 
 // MarshalJSON guarantees that empty lists are [] and never null.

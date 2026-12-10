@@ -367,9 +367,8 @@ func TestStopSilentOnGreenUnchanged(t *testing.T) {
 		t.Fatalf("first green run: %q", out)
 	}
 	// the gate would fail now, but the tree has not changed since the green run: not even run
-	st := loadState(d)
-	if st.Green == "" {
-		t.Fatal("green state not stored")
+	if _, err := os.Stat(filepath.Join(d, ".agents/run/reuse.json")); err != nil {
+		t.Fatal("the PASSes of the green run were not stored")
 	}
 	if out, _ := runStop(t, d, false); out != "" {
 		t.Fatalf("unchanged tree: %q", out)
@@ -427,8 +426,8 @@ func TestStopRecoversAfterFix(t *testing.T) {
 	if out, _ := runStop(t, d, false); out != "" {
 		t.Fatalf("fixed: %q", out)
 	}
-	if loadState(d).Green == "" {
-		t.Error("green not stored after the fix")
+	if _, err := os.Stat(filepath.Join(d, ".agents/run/reuse.json")); err != nil {
+		t.Error("the PASSes were not stored after the fix")
 	}
 }
 
@@ -615,8 +614,8 @@ func TestStopSameFailureOnANewTurnDoesNotBlockAgain(t *testing.T) {
 		if !strings.Contains(errb, "the agent stopped with this failure") {
 			t.Errorf("stderr = %q", errb)
 		}
-		if st := loadState(d); st.Green != "" || st.Relayed == "" {
-			t.Errorf("state after the message path: %+v (not green, failure remembered)", st)
+		if st := loadState(d); st.Relayed == "" {
+			t.Errorf("state after the message path: %+v (failure remembered)", st)
 		}
 	}
 }
@@ -645,8 +644,8 @@ func TestStopFailureAfterGreenBlocksAgain(t *testing.T) {
 		t.Fatalf("green: %q", out)
 	}
 	st := loadState(d)
-	if st.Green == "" || st.Relayed != "" {
-		t.Fatalf("green must store the tree and forget the relayed failure: %+v", st)
+	if st.Relayed != "" {
+		t.Fatalf("green must forget the relayed failure: %+v", st)
 	}
 	write(t, d, "FAIL", "x") // the very same failure comes back after a green
 	out, _ := runStop(t, d, false)

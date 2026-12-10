@@ -143,7 +143,7 @@ func TestPruneByCount(t *testing.T) {
 		mkRun(t, root, id(i), 10)
 	}
 	current := id(56)
-	if err := Prune(root, current, MaxRuns, MaxBytes); err != nil {
+	if err := Prune(root, current, MaxRuns, MaxBytes, nil); err != nil {
 		t.Fatal(err)
 	}
 	got := names(t, root)
@@ -160,7 +160,7 @@ func TestPruneKeepsCurrentEvenIfOldest(t *testing.T) {
 	for i := 1; i <= 4; i++ {
 		mkRun(t, root, id(i), 10)
 	}
-	if err := Prune(root, id(1), 2, MaxBytes); err != nil {
+	if err := Prune(root, id(1), 2, MaxBytes, nil); err != nil {
 		t.Fatal(err)
 	}
 	got := names(t, root)
@@ -174,7 +174,7 @@ func TestPruneBySize(t *testing.T) {
 	for i := 1; i <= 5; i++ {
 		mkRun(t, root, id(i), 1<<20)
 	}
-	if err := Prune(root, id(5), MaxRuns, 3<<20); err != nil {
+	if err := Prune(root, id(5), MaxRuns, 3<<20, nil); err != nil {
 		t.Fatal(err)
 	}
 	got := names(t, root)
@@ -195,7 +195,7 @@ func TestPruneIgnoresOthers(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(runsDir(root), "x.txt"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := Prune(root, id(3), 1, MaxBytes); err != nil {
+	if err := Prune(root, id(3), 1, MaxBytes, nil); err != nil {
 		t.Fatal(err)
 	}
 	got := names(t, root)
@@ -206,7 +206,28 @@ func TestPruneIgnoresOthers(t *testing.T) {
 }
 
 func TestPruneNoRunsDir(t *testing.T) {
-	if err := Prune(tmp(t), "x", MaxRuns, MaxBytes); err != nil {
+	if err := Prune(tmp(t), "x", MaxRuns, MaxBytes, nil); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestPruneKeepsPinned(t *testing.T) {
+	root := tmp(t)
+	for i := 1; i <= 60; i++ {
+		mkRun(t, root, id(i), 10)
+	}
+	keep := map[string]bool{id(1): true, id(2): true}
+	if err := Prune(root, id(60), MaxRuns, MaxBytes, keep); err != nil {
+		t.Fatal(err)
+	}
+	got := names(t, root)
+	if got[0] != id(1) || got[1] != id(2) {
+		t.Fatalf("pinned runs were removed: %v", got[:3])
+	}
+	if len(got) != 50 {
+		t.Fatalf("%d runs remain; the limit still holds, with the pinned runs counted", len(got))
+	}
+	if got[2] != id(13) {
+		t.Fatalf("the oldest unpinned run left should be %s, got %s", id(13), got[2])
 	}
 }

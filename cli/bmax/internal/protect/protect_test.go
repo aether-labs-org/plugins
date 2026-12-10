@@ -47,6 +47,7 @@ func TestMatch(t *testing.T) {
 		{".agents/bin/bmax", Engine},
 		{".agents/baselines/lint.tsv", Engine},
 		{".agents/githooks/pre-commit", Engine},
+		{".agents/run/reuse.json", Engine},
 		{".dependency-cruiser.cjs", Config},
 		{".claude/settings.json", AgentHooks},
 		{".claude/settings.local.json", AgentHooks},
@@ -155,6 +156,9 @@ func TestSetupMode(t *testing.T) {
 		if _, ok := s.Match(p); !ok {
 			t.Errorf("setup mode: %s not protected", p)
 		}
+	}
+	if class, ok := s.Match(".agents/run/reuse.json"); !ok || class != Engine {
+		t.Errorf("setup mode: reuse.json must stay protected (a forged entry is a forged PASS): %q %v", class, ok)
 	}
 	for _, p := range []string{".agents/skills/x/SKILL.md", ".agents/plans/p.md", ".agents/run/handoff.md", ".agents/progress.md", ".agents/lessons.md", "src/a.ts", "README.md", "docs/notes.txt"} {
 		if _, ok := s.Match(p); ok {

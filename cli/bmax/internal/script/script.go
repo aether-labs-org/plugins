@@ -24,8 +24,10 @@ import (
 	"github.com/aether-labs-org/plugins/cli/bmax/internal/format"
 	"github.com/aether-labs-org/plugins/cli/bmax/internal/redact"
 	"github.com/aether-labs-org/plugins/cli/bmax/internal/result"
+	"github.com/aether-labs-org/plugins/cli/bmax/internal/reuse"
 	"github.com/aether-labs-org/plugins/cli/bmax/internal/run"
 	"github.com/aether-labs-org/plugins/cli/bmax/internal/scope"
+	"github.com/aether-labs-org/plugins/cli/bmax/internal/trace"
 	"github.com/aether-labs-org/plugins/cli/bmax/internal/tree"
 )
 
@@ -47,6 +49,14 @@ type Exec struct {
 	// Builtins is the registry of builtins; nil means builtin.Default().
 	Builtins builtin.Registry
 
+	// State is the git state a gate captured once. When set, scripts use its fingerprint and its changed files
+	// instead of asking git again; when nil (a lone bmax run, the commit-msg hook) each script reads git itself.
+	State *tree.State
+
+	// Fresh: a gate does not look up a stored PASS (bmax gate --fresh, BMAX_FRESH=1); the PASS it produces is still
+	// stored. NoLookup is the same for a lone `bmax run <script>`, which always executes.
+	Fresh, NoLookup bool
+
 	measure *measureSink // set by Measure
 }
 
@@ -63,7 +73,7 @@ var ErrNoCounts = errors.New("the script reports no per-file counts")
 // file, ignoring its baseline. Nothing is written.
 func (e Exec) Measure(ctx context.Context, id string) (map[string]int, error) {
 	sink := &measureSink{}
-	e.All, e.measure = true, sink
+	e.All, e.measure, e.State = true, sink, nil
 	res, err := e.Script(ctx, id, nil)
 	if err != nil {
 		return nil, err
@@ -146,8 +156,39 @@ func (e Exec) Script(ctx context.Context, id string, extra []string) (result.Res
 	if !ok {
 		return result.Result{}, fmt.Errorf("unknown script %q", id)
 	}
+	endScript := trace.Span("script " + id)
+	defer func() { endScript() }()
 	red := redact.New(os.Environ())
-	fp := tree.Fingerprint(e.Root)
+	var fp result.Tree
+	if e.State != nil {
+		fp = e.State.Tree
+	} else {
+		endFP := trace.Span("fingerprint")
+		fp = tree.Fingerprint(e.Root)
+		endFP()
+	}
+
+	// Scope: which files this script sees. Read before the evidence directory exists, because a reusable PASS is
+	// looked up by a key that holds them, and a hit creates no run.
+	endScope := trace.Span("scope")
+	files, scopeErr := e.scopeFiles(s)
+	noFiles := scopeErr == nil && s.Files != "" && len(files) == 0
+	endScope(fmt.Sprint(len(files), " files"))
+
+	reuseKey := ""
+	if scopeErr == nil && !noFiles && e.reusable(s, extra) {
+		reuseKey = reuse.Key(*e.State, e.Changes, e.All, e.BmaxVersion, id, s, files)
+		if e.Gate != "" && !e.Fresh && !e.NoLookup {
+			endLookup := trace.Span("reuse.lookup")
+			hit, ok := reuse.Lookup(e.Root, reuseKey, id)
+			endLookup(fmt.Sprint(ok))
+			if ok {
+				hit.Gate = e.Gate
+				return hit, nil
+			}
+		}
+	}
+
 	ev, err := evidence.Create(e.Root, time.Now())
 	if err != nil {
 		return result.Result{}, fmt.Errorf("cannot create evidence: %w", err)
@@ -174,6 +215,7 @@ func (e Exec) Script(ctx context.Context, id string, extra []string) (result.Res
 		Cwd:         e.Root,
 		TimeoutMS:   s.Timeout.Milliseconds(),
 		StartedAt:   started.UTC(),
+		ReuseKey:    reuseKey,
 	}
 	finish := func(st result.Status, summary string, code *int) (result.Result, error) {
 		res.Status, res.Summary, res.ExitCode = st, red.String(summary), code
@@ -182,29 +224,21 @@ func (e Exec) Script(ctx context.Context, id string, extra []string) (result.Res
 		if err := ev.WriteMeta(res); err != nil {
 			return res, fmt.Errorf("cannot write meta.json: %w", err)
 		}
-		if err := evidence.Prune(e.Root, ev.ID, evidence.MaxRuns, evidence.MaxBytes); err != nil {
-			fmt.Fprintf(os.Stderr, "bmax: warning: pruning old runs: %v\n", err)
+		if e.Gate == "" { // a gate prunes once, after its last script
+			endPrune := trace.Span("prune")
+			if err := evidence.Prune(e.Root, ev.ID, evidence.MaxRuns, evidence.MaxBytes, reuse.Pinned(e.Root)); err != nil {
+				fmt.Fprintf(os.Stderr, "bmax: warning: pruning old runs: %v\n", err)
+			}
+			endPrune()
 		}
 		return res, nil
 	}
 
-	// Scope: which files this script sees.
-	var files []string
-	if s.Files != "" {
-		var all []string
-		var err error
-		if e.All {
-			all, err = scope.Candidates(e.Root) // tracked and untracked-not-ignored: a greenfield repository has nothing tracked
-		} else {
-			all, err = scope.Changed(e.Root, e.Changes)
-		}
-		if err != nil {
-			return finish(result.Error, "cannot list changed files: "+err.Error(), nil)
-		}
-		files = scope.Match(s.Files, all)
-		if len(files) == 0 {
-			return finish(result.Skip, "no changed files in scope", nil)
-		}
+	if scopeErr != nil {
+		return finish(result.Error, "cannot list changed files: "+scopeErr.Error(), nil)
+	}
+	if noFiles {
+		return finish(result.Skip, "no changed files in scope", nil)
 	}
 
 	for _, tool := range s.Requires {
@@ -214,9 +248,70 @@ func (e Exec) Script(ctx context.Context, id string, extra []string) (result.Res
 	}
 
 	if s.Builtin != "" {
+		defer trace.Span("builtin " + s.Builtin)()
 		return e.runBuiltin(s, files, &res, logf, red, finish)
 	}
 	return e.runLoop(ctx, s, files, extra, &res, ev, logf, red, finish)
+}
+
+// scopeFiles lists the files a script with a files: glob sees: the gate's captured changes when there are any,
+// else what git says. Without a files: glob it returns nil.
+func (e Exec) scopeFiles(s config.Script) ([]string, error) {
+	if s.Files == "" {
+		return nil, nil
+	}
+	var all []string
+	var err error
+	switch {
+	case e.State != nil:
+		all = e.State.Changed
+	case e.All:
+		all, err = scope.Candidates(e.Root) // tracked and untracked-not-ignored: a greenfield repository has nothing tracked
+	default:
+		all, err = scope.Changed(e.Root, e.Changes)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return scope.Match(s.Files, all), nil
+}
+
+// neverReused are the builtins whose verdict depends on git state outside the key: the upstream branch moves with
+// a fetch (merge-check), the branch name is not in HEAD (branch-name), the message is not in the tree.
+var neverReused = map[string]bool{"merge-check": true, "branch-name": true, "commit-message": true}
+
+// reusable reports whether a PASS of s can be stored and looked up: a captured state, a script that did not opt
+// out, no extra arguments (they change the command), no submodules, and not a lone measure or commit-msg run.
+func (e Exec) reusable(s config.Script, extra []string) bool {
+	return e.State != nil && e.measure == nil && e.CommitMsgFile == "" && len(extra) == 0 &&
+		s.Reusable() && !neverReused[s.Builtin] && reuse.Enabled(e.Root)
+}
+
+// CanReuse reports whether running script id now would not execute anything: it would skip (no files in scope,
+// a missing tool) without failing the gate, or a stored PASS matches the state. It runs nothing and creates no
+// evidence. The state must be captured (e.State).
+func (e Exec) CanReuse(id string) bool {
+	s, ok := e.Cfg.Scripts[id]
+	if !ok || e.State == nil {
+		return false
+	}
+	files, err := e.scopeFiles(s)
+	if err != nil {
+		return false
+	}
+	if s.Files != "" && len(files) == 0 {
+		return e.classOf(s) != "security"
+	}
+	for _, tool := range s.Requires {
+		if _, err := exec.LookPath(tool); err != nil {
+			return e.classOf(s) != "security"
+		}
+	}
+	if !e.reusable(s, nil) {
+		return false
+	}
+	_, ok = reuse.Lookup(e.Root, reuse.Key(*e.State, e.Changes, e.All, e.BmaxVersion, id, s, files), id)
+	return ok
 }
 
 func (e Exec) classOf(s config.Script) string {
@@ -302,7 +397,10 @@ func (e Exec) attempt(ctx context.Context, s config.Script, files, extra []strin
 		for _, x := range extra {
 			fixed += len(x) + 3
 		}
-		batches = scope.Batches(files, fixed, e.argBudget())
+		endBudget := trace.Span("argBudget")
+		budget := e.argBudget()
+		endBudget(fmt.Sprint(budget))
+		batches = scope.Batches(files, fixed, budget)
 	}
 	out := attemptOut{status: result.Pass}
 	zero := 0
@@ -321,7 +419,9 @@ func (e Exec) attempt(ctx context.Context, s config.Script, files, extra []strin
 		} else {
 			argv = Command(s, batch, extra, report)
 		}
+		endSpawn := trace.Span("spawn")
 		o := run.Run(ctx, run.Spec{Argv: argv, Dir: e.Root, Timeout: s.Timeout}, w)
+		endSpawn(fmt.Sprintf("batch %d/%d files=%d", bi+1, len(batches), len(batch)))
 		st, summary, code := result.Classify(o, "bash", s.Timeout)
 		if st == result.Fail && code != nil && *code == 127 && len(s.Requires) == 0 && s.Exec == "" {
 			st, summary = result.Skip, firstWord(s.Run)+" not found - install it (see AGENTS.md)"

@@ -83,7 +83,7 @@ func FromFile(path string) (Reduction, error) {
 		}
 		red.Total = n
 		l := Line{N: n, Text: text}
-		if len(red.Matches) < MaxMatches && Vocabulary.MatchString(text) {
+		if len(red.Matches) < MaxMatches && mayMatch(text) && Vocabulary.MatchString(text) {
 			red.Matches = append(red.Matches, l)
 			continue
 		}
@@ -149,4 +149,19 @@ func Context(path string, lines []Line, radius int) ([]Line, error) {
 		}
 	}
 	return out, nil
+}
+
+// stems: every word of Vocabulary contains one of them. None holds an s or a k, the only ASCII letters that
+// Unicode case folding pairs with a non-ASCII rune (U+017F, U+212A), so an ASCII case-insensitive search for them
+// accepts every line the (?i) regexp matches: a cheap pre-filter, exact in that direction.
+var stems = []string{"error", "fail", "exception", "panic", "traceb", "fatal"}
+
+func mayMatch(s string) bool {
+	l := strings.ToLower(s) // ASCII fast path; a non-ASCII line is lowered in full, which only widens the filter
+	for _, st := range stems {
+		if strings.Contains(l, st) {
+			return true
+		}
+	}
+	return false
 }

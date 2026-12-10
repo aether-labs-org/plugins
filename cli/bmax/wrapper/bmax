@@ -33,7 +33,14 @@ refuse() {
   die "$1"
 }
 
-self_dir=$(cd "$(dirname "$0")" && pwd)
+# The hot path forks no process before the exec: this wrapper runs on every agent tool call (the PreToolUse hook),
+# and on Windows every fork of the MSYS runtime costs tens of milliseconds. Directories are resolved with cd and
+# $PWD (builtins) instead of $(dirname ...) and $(pwd) subshells; the working directory is restored before the exec.
+here=$PWD
+case $0 in
+  */*) CDPATH='' cd "${0%/*}" 2>/dev/null || : ;;
+esac
+self_dir=$PWD
 lock="$self_dir/../bmax.lock"
 
 hook_mode=0
@@ -43,17 +50,19 @@ hook_event=${2:-}
 # The root of the commands: the repository this wrapper belongs to (.agents/bin/bmax), never an inherited value.
 case "$self_dir" in
   */.agents/bin)
-    BMAX_ROOT=$(cd "$self_dir/../.." && pwd)
+    CDPATH='' cd "$self_dir/../.." 2>/dev/null || :
+    BMAX_ROOT=$PWD
     export BMAX_ROOT
     ;;
   *) unset BMAX_ROOT ;;
 esac
+CDPATH='' cd "$here" 2>/dev/null || :
 
 # What to tell the human to run. In a repository the wrapper is .agents/bin/bmax; the plugin carries its own copy
 # elsewhere (bmax/bin/bmax), where .agents/bin does not exist, so name this wrapper's own path.
 case "$self_dir" in
   */.agents/bin) setup_cmd='sh .agents/bin/bmax setup' ;;
-  *) setup_cmd="sh $self_dir/$(basename "$0") version" ;;
+  *) setup_cmd="sh $self_dir/${0##*/} version" ;;
 esac
 # Why the hook cannot be answered by bmax itself. Default: bmax is not cached yet, which the command fixes. Each other
 # failure names its own cause (a missing lock is not fixed by setup).
@@ -89,44 +98,76 @@ if [ ! -f "$lock" ]; then
   refuse "no bmax.lock beside $self_dir (expected $lock)"
 fi
 
-lock_get() {
-  sed -n "s/^$1=//p" "$lock" | head -n 1 | tr -d '\r'
-}
+# The platform: Git Bash (MSYS2) exports MSYSTEM and Windows PROCESSOR_ARCHITECTURE, so no uname there; elsewhere
+# one uname for both fields.
+if [ -n "${MSYSTEM:-}" ]; then
+  os=windows
+  case ${PROCESSOR_ARCHITECTURE:-} in
+    AMD64 | x86_64) arch=x86_64 ;;
+    ARM64) arch=arm64 ;;
+    *) arch=${PROCESSOR_ARCHITECTURE:-unknown} ;;
+  esac
+else
+  un=$(uname -sm)
+  os=${un%% *}
+  arch=${un##* }
+  case "$os" in
+    Linux) os=linux ;;
+    Darwin) os=darwin ;;
+    MINGW* | MSYS* | CYGWIN* | mingw* | msys* | cygwin*) os=windows ;; # Git Bash (MSYS2) and Cygwin; WSL reports linux
+  esac
+fi
+case "$arch" in
+  x86_64 | amd64) arch=amd64 ;;
+  aarch64 | arm64) arch=arm64 ;;
+esac
 
-version=$(lock_get version)
+# The lock, read once with builtins (no sed/head/tr): the first version= line and the first line of this platform.
+version=
+want=
+while IFS= read -r line || [ -n "$line" ]; do
+  line=${line%[[:cntrl:]]} # a CRLF checkout
+  case "$line" in
+    version=*) [ -n "$version" ] || version=${line#version=} ;;
+    "$os-$arch="*) [ -n "$want" ] || want=${line#"$os-$arch="} ;;
+  esac
+done < "$lock"
 [ -n "$version" ] || refuse "bmax.lock has no version="
 
-os=$(uname -s | tr 'ABCDEFGHIJKLMNOPQRSTUVWXYZ' 'abcdefghijklmnopqrstuvwxyz')
 case "$os" in
-  linux | darwin) ;;
-  mingw* | msys* | cygwin*) os=windows ;; # Git Bash (MSYS2) and Cygwin; WSL reports linux
+  linux | darwin | windows) ;;
   *) refuse "unsupported operating system: $os (Linux, macOS and Windows through Git Bash or WSL)" ;;
 esac
 exe=
 if [ "$os" = windows ]; then
   exe=.exe
-  # The binary is native Windows: hand it a C:/... path, not the MSYS /c/... one.
+  # The binary is native Windows: hand it a C:/... path, not the MSYS /c/... one (a drive path is rewritten in
+  # place; any other MSYS path, such as /tmp, still asks pwd -W).
   if [ -n "${BMAX_ROOT:-}" ]; then
-    BMAX_ROOT=$(cd "$BMAX_ROOT" && pwd -W 2>/dev/null || printf '%s' "$BMAX_ROOT")
+    case "$BMAX_ROOT" in
+      /[a-zA-Z]/*)
+        rest=${BMAX_ROOT#/}
+        BMAX_ROOT="${rest%%/*}:/${rest#*/}"
+        ;;
+      *) BMAX_ROOT=$(cd "$BMAX_ROOT" && pwd -W 2>/dev/null || printf '%s' "$BMAX_ROOT") ;;
+    esac
     export BMAX_ROOT
   fi
 fi
-arch=$(uname -m)
 case "$arch" in
-  x86_64 | amd64) arch=amd64 ;;
-  aarch64 | arm64) arch=arm64 ;;
+  amd64 | arm64) ;;
   *) refuse "unsupported architecture: $arch" ;;
 esac
 
-want=$(lock_get "$os-$arch")
 [ -n "$want" ] || refuse "bmax.lock has no $os-$arch= line"
 
 if [ "$os" = darwin ]; then
   cache_root="${HOME:-/tmp}/Library/Caches/bmax"
 elif [ "$os" = windows ]; then
   cache_root="${LOCALAPPDATA:-${HOME:-/tmp}/AppData/Local}/bmax"
-  if [ -n "${LOCALAPPDATA:-}" ] && command -v cygpath >/dev/null 2>&1; then
-    cache_root="$(cygpath -u "$LOCALAPPDATA")/bmax"
+  if [ -n "${LOCALAPPDATA:-}" ] && CDPATH='' cd "$LOCALAPPDATA" 2>/dev/null; then
+    cache_root="$PWD/bmax" # MSYS cd takes C:\... and $PWD gives /c/...: cygpath without a process
+    CDPATH='' cd "$here" 2>/dev/null || :
   fi
 else
   cache_root="${XDG_CACHE_HOME:-${HOME:-/tmp}/.cache}/bmax"
@@ -159,12 +200,32 @@ if [ -n "${BMAX_BINARY:-}" ]; then
   refuse "checksum mismatch for $BMAX_BINARY"
 fi
 
-# 2. The cache.
+# 2. The cache. A verified binary leaves a stamp holding the expected sum, and the stamp is trusted only while
+#   (1) it is newer than the binary (mtime),
+#   (2) it holds the sum the lock wants, and
+#   (3) the binary's ctime is not newer than the stamp's mtime (find -cnewer).
+# Hashing the binary again (a sha256sum process and a read of the whole file, on every tool call) is skipped only then.
+# cp -p and touch -r restore a file's mtime, but nothing can set a ctime back: a binary written after it was verified
+# always has a ctime newer than the stamp and is verified again. A find without -cnewer (busybox) prints an error,
+# which counts as "changed": the whole sum is checked on every call, slower and just as safe. The find is
+# /usr/bin/find when it exists, so that neither a find earlier on PATH nor C:\Windows\System32\find.exe (Git Bash)
+# can stand in for it. This is friction against a swapped or careless change, not a defence against someone who can
+# write the cache directory: they can also rewrite the stamp.
+stamp="$cached.verified"
+find="find"
+[ -x /usr/bin/find ] && find=/usr/bin/find
 if [ -f "$cached" ]; then
-  if verified "$cached"; then
-    [ -x "$cached" ] || chmod +x "$cached" 2>/dev/null || true
+  # shellcheck disable=SC3013 # -nt: dash, bash, busybox ash, ksh and zsh implement it
+  if [ -f "$stamp" ] && [ "$stamp" -nt "$cached" ] && read -r stamped < "$stamp" && [ "$stamped" = "$want" ] \
+    && [ -z "$("$find" "$cached" -cnewer "$stamp" 2>&1)" ]; then
     exec "$cached" "$@"
   fi
+  if verified "$cached"; then
+    [ -x "$cached" ] || chmod +x "$cached" 2>/dev/null || true
+    printf '%s\n' "$want" > "$stamp" 2>/dev/null || : # after the chmod, which changes the ctime
+    exec "$cached" "$@"
+  fi
+  rm -f "$stamp" 2>/dev/null
   refuse "checksum mismatch for $cached (delete it, then run $setup_cmd)"
 fi
 
@@ -207,4 +268,5 @@ verified "$tmp" || die "checksum mismatch for $url"
 chmod +x "$tmp"
 mv "$tmp" "$cached"
 trap - EXIT HUP INT TERM
+printf '%s\n' "$want" > "$stamp" 2>/dev/null || : # verified just above; written after the mv, which changes the ctime
 exec "$cached" "$@"
