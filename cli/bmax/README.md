@@ -75,8 +75,8 @@ the setup defaults), and intercepts declared scripts with the config of the repo
 command it runs, so a `bmax` binary started inside a script works on its own working directory. For the same reason `bmax` removes the repository-local git variables (`git rev-parse --local-env-vars`: `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_COMMON_DIR`, ...) that a git hook exports: a script that runs `git init`, `git config` or `git commit` in another directory must not act on the repository being committed or pushed. `bmax`'s own git calls keep the inherited environment, and the script still runs in the repository root. A script that needs the index of the commit (a scanner of the staged content) reads it from `BMAX_GIT_INDEX_FILE`, the absolute path of the index bmax's git calls use: the hook's `GIT_INDEX_FILE` made absolute (`git commit -a` and `git commit <paths>` hand over a temporary `index.lock`), else the default index of the work tree.
 
 ```
-make -C cli/bmax dist VERSION=0.5.0     # dist/bmax-<os>-<arch> and dist/SHA256SUMS, byte-identical on a rebuild
-make -C cli/bmax lock VERSION=0.5.0     # prints a bmax.lock from dist/SHA256SUMS
+make -C cli/bmax dist VERSION=0.6.0     # dist/bmax-<os>-<arch> and dist/SHA256SUMS, byte-identical on a rebuild
+make -C cli/bmax lock VERSION=0.6.0     # prints a bmax.lock from dist/SHA256SUMS
 ```
 
 Releases are tags `cli/bmax/vX.Y.Z` (pre-releases `-rc.N`) pushed by the owner;

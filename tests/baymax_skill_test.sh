@@ -12,8 +12,8 @@ cmp -s "$REPO_ROOT/cli/bmax/wrapper/bmax" "$P/bmax/bin/bmax"; check "plugin: bma
 LOCK="$P/bmax/bmax.lock"
 [ -f "$LOCK" ]; check "plugin: bmax/bmax.lock exists" $?
 grep -qE '^version=[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$' "$LOCK"; check "plugin: bmax.lock has a version= line (x.y.z or x.y.z-rc.N)" $?
-[ "$(grep -cE '^(linux|darwin)-(amd64|arm64)=[0-9a-f]{64}$' "$LOCK")" -eq 4 ]; check "plugin: bmax.lock has the four platform hashes of 64 hex" $?
-[ "$(grep -cvE '^(#.*|version=.*|(linux|darwin)-(amd64|arm64)=[0-9a-f]{64})$' "$LOCK")" -eq 0 ]; check "plugin: bmax.lock has no other lines" $?
+[ "$(grep -cE '^((linux|darwin)-(amd64|arm64)|windows-amd64)=[0-9a-f]{64}$' "$LOCK")" -eq 5 ]; check "plugin: bmax.lock has the five platform hashes of 64 hex (windows-amd64: ADR 0003)" $?
+[ "$(grep -cvE '^(#.*|version=.*|((linux|darwin)-(amd64|arm64)|windows-amd64)=[0-9a-f]{64})$' "$LOCK")" -eq 0 ]; check "plugin: bmax.lock has no other lines" $?
 dev="$(sed -n 's/^VERSION ?= //p' "$REPO_ROOT/cli/bmax/Makefile" | head -1)"
 want="${dev%-dev}"
 locked="$(sed -n 's/^version=//p' "$LOCK")"

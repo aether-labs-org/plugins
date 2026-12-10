@@ -47,7 +47,7 @@ const (
 )
 
 // Version is set from main.version.
-var Version = "0.5.0-dev"
+var Version = "0.6.0-dev"
 
 // Stdin is where the hooks read the agent's payload.
 var Stdin io.Reader = os.Stdin
