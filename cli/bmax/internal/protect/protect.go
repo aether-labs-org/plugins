@@ -34,7 +34,9 @@ type Set struct {
 	user          []rule // absolute paths outside the repository
 }
 
-var engineRules = []string{".agents/bmax.yml", ".agents/bmax.lock", ".agents/bin/**", ".agents/baselines/**", ".agents/githooks/**"}
+// .agents/run/reuse.json is the store of reusable PASSes: a forged entry is a forged verdict, so it is as protected
+// as the engine (the rest of .agents/run is local state the agent may write).
+var engineRules = []string{".agents/bmax.yml", ".agents/bmax.lock", ".agents/bin/**", ".agents/baselines/**", ".agents/githooks/**", ".agents/run/reuse.json"}
 
 var agentRules = []string{
 	".claude/settings.json", ".claude/settings.local.json", ".claude/agents/baymax-reviewer.md",
@@ -50,7 +52,13 @@ var userRules = []string{
 	".claude/settings.json", ".claude/settings.local.json",
 	".copilot/settings.json", ".copilot/hooks/**",
 	".config/devin/**", ".devin/**",
+	// the wrapper's binary cache (.agents/bin/bmax): its verification stamp is trusted while the binary's ctime is
+	// older than the stamp, so whoever can write the cache can have a replaced binary run
+	".cache/bmax/**", "Library/Caches/bmax/**", "AppData/Local/bmax/**",
 }
+
+// cacheEnvRules are the cache directories the wrapper takes from the environment when set.
+var cacheEnvRules = []struct{ env, dir string }{{"XDG_CACHE_HOME", "bmax/**"}, {"LOCALAPPDATA", "bmax/**"}}
 
 // Load builds the protected set. With cfg nil (the setup session, before the
 // repository has a bmax.yml) it protects the defaults of spec section 8.1 plus
@@ -92,7 +100,16 @@ func Load(root string, cfg *config.Config, setup bool) Set {
 func (s *Set) addUser() {
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		for _, g := range userRules {
-			s.user = append(s.user, rule{filepath.ToSlash(filepath.Join(home, g)), AgentHooks})
+			class := AgentHooks
+			if strings.Contains(g, "bmax/") {
+				class = Engine
+			}
+			s.user = append(s.user, rule{filepath.ToSlash(filepath.Join(home, g)), class})
+		}
+	}
+	for _, c := range cacheEnvRules {
+		if v := os.Getenv(c.env); v != "" && filepath.IsAbs(v) {
+			s.user = append(s.user, rule{filepath.ToSlash(filepath.Join(v, c.dir)), Engine})
 		}
 	}
 }

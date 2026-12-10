@@ -89,6 +89,66 @@ if [ "$(uname -s)" = Linux ] && [ "$(uname -m)" = x86_64 ]; then
   [ "$rc" -eq 0 ] && [ "$out" = "bmax $V1" ]; check "wrapper: BMAX_BINARY with the right hash runs" $?
 fi
 
+# the hot path: a cached binary already verified runs with at most one external command (the wrapper runs on every
+# agent tool call through the PreToolUse hook, and each fork of the MSYS runtime costs tens of ms on Windows)
+shim="$W/shim"; mkdir -p "$shim"
+for c in dirname basename sed head tr uname sha256sum shasum cut cygpath cat mktemp find; do
+  real="$(command -v "$c")" || continue
+  printf '#!/bin/sh\necho %s >> "%s"\nexec "%s" "$@"\n' "$c" "$W/spawns" "$real" > "$shim/$c"; chmod +x "$shim/$c"
+done
+(cd "$r1" && PATH="$shim:$PATH" BMAX_RELEASE_URL="$MIRROR1" $SH .agents/bin/bmax version >/dev/null 2>&1)
+(cd "$r1" && PATH="$shim:$PATH" BMAX_RELEASE_URL="$MIRROR1" $SH .agents/bin/bmax version >/dev/null 2>&1)
+: > "$W/spawns"
+out="$(cd "$r1" && PATH="$shim:$PATH" BMAX_RELEASE_URL="$MIRROR1" $SH .agents/bin/bmax version 2>&1)"; rc=$?
+n="$(wc -l < "$W/spawns" | tr -d ' ')"
+[ "$rc" -eq 0 ] && [ "$out" = "bmax $V1" ] && [ "$n" -le 1 ]; hot=$?
+check "wrapper: the verified hot path spawns at most one external command (got $n: $(sort "$W/spawns" | uniq -c | tr -s ' \n' ' '))" "$hot"
+printf 'tampered' >> "$XDG_CACHE_HOME/bmax/$V1/bmax"
+out="$(cd "$r1" && BMAX_RELEASE_URL="$MIRROR1" $SH .agents/bin/bmax version 2>&1)"; rc=$?
+[ "$rc" -eq 3 ] && printf '%s' "$out" | grep -q 'checksum mismatch for'; check "wrapper: a binary tampered after it was verified is still refused" $?
+cp "$W/bmax.orig" "$XDG_CACHE_HOME/bmax/$V1/bmax"
+
+# the stamp is trusted only while the binary's ctime is older than the stamp: cp -p and touch -r restore a binary's
+# mtime but cannot set its ctime back. (Someone who can write the cache directory can also rewrite the stamp: this is
+# friction against a swapped binary, not a defence against that.)
+cached1="$XDG_CACHE_HOME/bmax/$V1/bmax"; stamp1="$cached1.verified"
+(cd "$r1" && BMAX_RELEASE_URL="$MIRROR1" $SH .agents/bin/bmax version >/dev/null 2>&1) # restamp after the restore above
+[ -s "$stamp1" ] && grep -q "=$(cat "$stamp1")\$" "$r1/.agents/bmax.lock"; check "wrapper: a verified binary leaves a stamp holding the expected sum" $?
+sleep 0.1
+cp "$cached1" "$W/other-bin"; printf 'X' | dd of="$W/other-bin" bs=1 seek=100 conv=notrunc 2>/dev/null
+touch -r "$cached1" "$W/other-bin"; chmod +x "$W/other-bin"
+cp -p "$W/other-bin" "$cached1" # a different binary of the same size, with the old binary's mtime
+out="$(cd "$r1" && BMAX_RELEASE_URL="file://$W/missing" $SH .agents/bin/bmax version 2>&1)"; rc=$?
+[ "$rc" -eq 3 ] && printf '%s' "$out" | grep -q 'checksum mismatch for'; check "wrapper: cp -p of another binary of the same size over the verified one is refused" $?
+cp "$W/bmax.orig" "$cached1"; (cd "$r1" && BMAX_RELEASE_URL="$MIRROR1" $SH .agents/bin/bmax version >/dev/null 2>&1)
+sleep 0.1
+printf 'tampered' >> "$cached1"; touch -r "$stamp1" "$cached1"
+out="$(cd "$r1" && BMAX_RELEASE_URL="file://$W/missing" $SH .agents/bin/bmax version 2>&1)"; rc=$?
+[ "$rc" -eq 3 ] && printf '%s' "$out" | grep -q 'checksum mismatch for'; check "wrapper: a tampered binary with its mtime set back by touch -r is refused" $?
+cp "$W/bmax.orig" "$cached1"; (cd "$r1" && BMAX_RELEASE_URL="$MIRROR1" $SH .agents/bin/bmax version >/dev/null 2>&1)
+sleep 0.1
+touch "$stamp1"; sleep 0.1; printf 'tampered' >> "$cached1"; touch -r "$stamp1" "$cached1"
+out="$(cd "$r1" && BMAX_RELEASE_URL="file://$W/missing" $SH .agents/bin/bmax version 2>&1)"; rc=$?
+[ "$rc" -eq 3 ] && printf '%s' "$out" | grep -q 'checksum mismatch for'; check "wrapper: a refreshed stamp does not rescue a binary changed after it" $?
+cp "$W/bmax.orig" "$cached1"; (cd "$r1" && BMAX_RELEASE_URL="$MIRROR1" $SH .agents/bin/bmax version >/dev/null 2>&1)
+# a find earlier on PATH that prints nothing cannot make the wrapper trust a changed binary
+fakebin="$W/fakefind"; mkdir -p "$fakebin"; printf '#!/bin/sh\nexit 0\n' > "$fakebin/find"; chmod +x "$fakebin/find"
+sleep 0.1; printf 'tampered' >> "$cached1"; touch -r "$stamp1" "$cached1"
+out="$(cd "$r1" && PATH="$fakebin:$PATH" BMAX_RELEASE_URL="file://$W/missing" $SH .agents/bin/bmax version 2>&1)"; rc=$?
+if [ -x /usr/bin/find ]; then
+  [ "$rc" -eq 3 ] && printf '%s' "$out" | grep -q 'checksum mismatch for'; check "wrapper: a find shadowing /usr/bin/find on PATH does not defeat the check" $?
+fi
+cp "$W/bmax.orig" "$cached1"; (cd "$r1" && BMAX_RELEASE_URL="$MIRROR1" $SH .agents/bin/bmax version >/dev/null 2>&1)
+# a find without -cnewer (busybox) prints an error: the stamp is not trusted, the whole sum is checked every time
+nocn="$W/nocnewer"; mkdir -p "$nocn"; printf '#!/bin/sh\necho "find: unrecognized: -cnewer" >&2\nexit 1\n' > "$nocn/find"; chmod +x "$nocn/find"
+out="$(cd "$r1" && PATH="$nocn:$PATH" BMAX_RELEASE_URL="file://$W/missing" $SH .agents/bin/bmax version 2>&1)"; rc=$?
+[ "$rc" -eq 0 ] && [ "$out" = "bmax $V1" ]; check "wrapper: a find without -cnewer still runs the verified binary (full verification)" $?
+# a fresh download leaves the stamp too
+rm -rf "$XDG_CACHE_HOME/bmax/$V1"
+(cd "$r1" && BMAX_RELEASE_URL="$MIRROR1" $SH .agents/bin/bmax version >/dev/null 2>&1)
+[ -f "$stamp1" ] && [ -n "$(cat "$stamp1")" ]; check "wrapper: a fresh download writes the stamp" $?
+cp "$W/bmax.orig" "$cached1" 2>/dev/null
+
 # a wrong download is refused and leaves no binary behind
 r3="$(newrepo "$V1" "$W/d1")"
 mkdir -p "$W/evil"; cp "$W/d1/"bmax-* "$W/evil/"; printf 'x' >> "$W/evil/bmax-linux-amd64"; printf 'x' >> "$W/evil/bmax-linux-arm64"; printf 'x' >> "$W/evil/bmax-darwin-amd64"; printf 'x' >> "$W/evil/bmax-darwin-arm64"; printf 'x' >> "$W/evil/bmax-windows-amd64.exe"
@@ -388,7 +448,7 @@ unset LEAK_MARK
 
 # ---- Windows through Git Bash (uname is stubbed: MINGW64_NT) and download hints ----
 WB="$W/winbin"; mkdir -p "$WB"
-printf '#!/bin/sh\ncase "${1:-}" in -s) echo MINGW64_NT-10.0-22631 ;; -m) echo x86_64 ;; *) exec /usr/bin/uname "$@" ;; esac\n' > "$WB/uname"; chmod +x "$WB/uname"
+printf '#!/bin/sh\ncase "${1:-}" in -s) echo MINGW64_NT-10.0-22631 ;; -m) echo x86_64 ;; -sm|-ms) echo MINGW64_NT-10.0-22631 x86_64 ;; *) exec /usr/bin/uname "$@" ;; esac\n' > "$WB/uname"; chmod +x "$WB/uname"
 WSTUB="$W/win-stub"; printf '#!/bin/sh\nprintf "BMAX_ROOT=%%s\\n" "${BMAX_ROOT-unset}"\n' > "$WSTUB"; chmod +x "$WSTUB"
 wsum="$(sha256sum "$WSTUB" | cut -d' ' -f1)"
 mkdir -p "$W/winmirror"; cp "$WSTUB" "$W/winmirror/bmax-windows-amd64.exe"
@@ -397,6 +457,9 @@ printf 'version=0.0.0-win\r\nwindows-amd64=%s\r\n' "$wsum" > "$wr/.agents/bmax.l
 out="$(cd "$wr" && env PATH="$WB:$PATH" LOCALAPPDATA="$W/lad" BMAX_RELEASE_URL="file://$W/winmirror" $SH .agents/bin/bmax run x 2>&1)"; rc=$?
 [ "$rc" -eq 0 ] && [ "$out" = "BMAX_ROOT=$wr" ]; check "wrapper (Git Bash): resolves windows-amd64, downloads bmax-windows-amd64.exe, verifies and runs it" $?
 [ -x "$W/lad/bmax/0.0.0-win/bmax.exe" ]; check "wrapper (Git Bash): the binary is cached as bmax.exe under LOCALAPPDATA" $?
+# real Git Bash exports MSYSTEM and Windows sets PROCESSOR_ARCHITECTURE: the platform comes from them, without uname
+out="$(cd "$wr" && env MSYSTEM=MINGW64 PROCESSOR_ARCHITECTURE=AMD64 LOCALAPPDATA="$W/lad" BMAX_RELEASE_URL="file://$W/missing" $SH .agents/bin/bmax run x 2>&1)"; rc=$?
+[ "$rc" -eq 0 ] && [ "$out" = "BMAX_ROOT=$wr" ]; check "wrapper (Git Bash, MSYSTEM): resolves windows-amd64 from MSYSTEM and PROCESSOR_ARCHITECTURE" $?
 out="$(cd "$wr" && env PATH="$WB:$PATH" LOCALAPPDATA="$W/lad" BMAX_RELEASE_URL="file://$W/missing" $SH .agents/bin/bmax run x 2>&1)"; rc=$?
 [ "$rc" -eq 0 ] && [ "$out" = "BMAX_ROOT=$wr" ]; check "wrapper (Git Bash): a cached, verified bmax.exe needs no network" $?
 printf 'version=0.0.0-win\nlinux-amd64=%s\n' "$wsum" > "$wr/.agents/bmax.lock"

@@ -7,13 +7,13 @@ friction with evidence, not a security boundary: a human can still bypass it, by
 
 | Class | Paths |
 | --- | --- |
-| engine | `.agents/bmax.yml`, `.agents/bmax.lock`, `.agents/bin/**`, `.agents/baselines/**`, `.agents/githooks/**` |
+| engine | `.agents/bmax.yml`, `.agents/bmax.lock`, `.agents/bin/**`, `.agents/baselines/**`, `.agents/githooks/**`, `.agents/run/reuse.json` (the store of reusable PASSes: a forged entry is a forged verdict) |
 | config | every file a script names in `config:` (linter, architecture tool, mutation threshold) |
-| agent-hooks | `.claude/settings.json`, `.claude/settings.local.json`, `.claude/agents/baymax-reviewer.md`, `.github/hooks/**`, `.github/copilot/settings*.json`, `.github/agents/baymax-reviewer.agent.md`, `.devin/**`, `.git/hooks/**`, `.git/config`, and the user-level agent settings that can switch repository hooks off (`~/.claude/settings*.json`, `~/.copilot/settings.json`, `~/.copilot/hooks/**`, Devin's user configuration) |
+| agent-hooks | `.claude/settings.json`, `.claude/settings.local.json`, `.claude/agents/baymax-reviewer.md`, `.github/hooks/**`, `.github/copilot/settings*.json`, `.github/agents/baymax-reviewer.agent.md`, `.devin/**`, `.git/hooks/**`, `.git/config`, and the user-level agent settings that can switch repository hooks off (`~/.claude/settings*.json`, `~/.copilot/settings.json`, `~/.copilot/hooks/**`, Devin's user configuration) and bmax's binary cache (`~/.cache/bmax/**`, `$XDG_CACHE_HOME/bmax/**`, `~/Library/Caches/bmax/**`, `%LOCALAPPDATA%\bmax\**`: the wrapper trusts a verification stamp there) |
 | guides | every path in `guides:`, `docs/review.md`, `.github/pull_request_template.md` |
 | adr | everything under `adr_dir` |
 
-Not protected, because the agent writes them: `.agents/plans/`, `.agents/progress.md`, `.agents/lessons.md`, `.agents/run/`. Anything
+Not protected, because the agent writes them: `.agents/plans/`, `.agents/progress.md`, `.agents/lessons.md`, `.agents/run/` (except `.agents/run/reuse.json`). Anything
 else under `.agents/` (for example `.agents/skills/`) belongs to other tools: never read, write or protect it.
 
 ## What the hook decides
@@ -51,12 +51,12 @@ of the repository during setup is in [SKILL.md](../SKILL.md).
 
 `guard` is in every required gate. It compares the working tree with the base (`BMAX_GUARD_BASE`, else the merge-base with
 `origin/HEAD`, else `HEAD`) and reports: a script removed from a gate; `timeout`, `ceiling` or `retries` raised; `class` changed
-from `security`; `files` narrowed; `format` removed; `run` or `with` changed on a script with `decision`; a baseline row grown or
+from `security`; `reuse` turned back on for a script that had `reuse: false`; `files` narrowed; `format` removed; `run` or `with` changed on a script with `decision`; a baseline row grown or
 added; a `config:` file changed, or a `config:` entry removed (which would stop protecting that file); an exception added or extended; a `bmax hook` entry removed or changed in `.claude/settings.json`;
 a guide deleted; an accepted ADR edited or deleted (only the status line may change to `Superseded by NNNN`); type strictness
 lowered (`tsconfig` strict, mypy, pyright). A loosening passes only when an ADR added since the base names the script
 (`.agents/bmax.yml#<id>`) or the file. Tightening needs no ADR; `bmax check` warns `baseline-stale` and the agent proposes the new
-`bmax measure` output, written with the human's confirmation. `bmax` never writes baselines, guides or memory.
+`bmax measure` output, written with the human's confirmation. `bmax` never writes baselines, guides or memory. The guard reads only the files in the diff against the base, and git's stat cache decides what is in it: a same-size edit that restores the file's mtime (possible on Windows) is not seen. That is friction, not a boundary, like the rest of the harness. `adr_dir` is read as a path (`./docs/adr/` is `docs/adr`).
 
 ## When bmax cannot run
 

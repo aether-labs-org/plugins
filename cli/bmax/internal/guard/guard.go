@@ -5,12 +5,16 @@
 package guard
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -55,11 +59,131 @@ func mentions(content, target string) bool {
 	return false
 }
 
-type repo struct{ root, base string }
+type repo struct {
+	root, base string
+	cat        *catFile // one git cat-file --batch for every read of the base; nil: one git show per file
+	diff       []string // the paths that may differ from the base (see touched), sorted
+}
+
+// touched lists the paths the work tree may have changed against the base: `git diff --name-only <base>` (staged
+// and unstaged, deletions included, renames as a deletion and an addition), plus the files git is told not to
+// look at (skip-worktree, assume-unchanged), where an edit does not show in the diff but os.ReadFile sees it. A
+// path outside this list is identical to the base, so the checks that compare a file with its base read only
+// these. A git failure is an error: guessing "nothing changed" would pass every edit.
+func (r repo) touched() ([]string, error) {
+	set := map[string]bool{}
+	out, err := scope.Git(r.root, "diff", "--name-only", "-z", "--no-renames", r.base)
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range splitZ(out) {
+		set[f] = true
+	}
+	out, err = scope.Git(r.root, "ls-files", "-v", "-z")
+	if err != nil {
+		return nil, err
+	}
+	for _, rec := range splitZ(out) {
+		// "<tag> <path>": H cached, S skip-worktree, lower case assume-unchanged (and fsmonitor-valid)
+		if len(rec) > 2 && (rec[0] == 'S' || (rec[0] >= 'a' && rec[0] <= 'z')) {
+			set[rec[2:]] = true
+		}
+	}
+	paths := make([]string, 0, len(set))
+	for f := range set {
+		paths = append(paths, f)
+	}
+	sort.Strings(paths)
+	return paths, nil
+}
+
+// onBlobRead is a test hook: it sees every spec (rev:path) read from the base.
+var onBlobRead func(spec string)
 
 func (r repo) atBase(path string) ([]byte, bool) {
+	if onBlobRead != nil {
+		onBlobRead(r.base + ":" + path)
+	}
+	if r.cat != nil && !strings.ContainsAny(path, "\n\r") {
+		if b, found, ok := r.cat.blob(r.base + ":" + path); ok {
+			return b, found
+		}
+	}
 	b, err := scope.Git(r.root, "show", r.base+":"+path)
 	return b, err == nil
+}
+
+// catFile reads objects through one long-lived `git cat-file --batch`, instead of one `git show` process per file.
+type catFile struct {
+	cmd    *exec.Cmd
+	in     io.WriteCloser
+	out    *bufio.Reader
+	broken bool
+}
+
+func newCatFile(root string) *catFile {
+	cmd := exec.Command("git", "cat-file", "--batch")
+	cmd.Dir = root
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		return nil
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil
+	}
+	if err := cmd.Start(); err != nil {
+		return nil
+	}
+	return &catFile{cmd: cmd, in: in, out: bufio.NewReaderSize(out, 64<<10)}
+}
+
+// blob returns the content of a blob spec (rev:path). found=false: the spec names no object. ok=false: the
+// batch could not answer (not a blob, a broken pipe) and the caller falls back to git show.
+func (c *catFile) blob(spec string) (content []byte, found, ok bool) {
+	if c.broken {
+		return nil, false, false
+	}
+	if _, err := io.WriteString(c.in, spec+"\n"); err != nil {
+		c.broken = true
+		return nil, false, false
+	}
+	header, err := c.out.ReadString('\n')
+	if err != nil {
+		c.broken = true
+		return nil, false, false
+	}
+	h := strings.TrimRight(header, "\n")
+	if strings.HasSuffix(h, " missing") || strings.HasSuffix(h, " ambiguous") { // "<spec> missing"; a path may hold spaces
+		return nil, false, true
+	}
+	f := strings.Fields(h)
+	if len(f) != 3 {
+		c.broken = true
+		return nil, false, false
+	}
+	size, err := strconv.Atoi(f[2])
+	if err != nil {
+		c.broken = true
+		return nil, false, false
+	}
+	buf := make([]byte, size+1) // the content and its trailing newline
+	if _, err := io.ReadFull(c.out, buf); err != nil {
+		c.broken = true
+		return nil, false, false
+	}
+	if f[1] != "blob" {
+		return nil, false, false
+	}
+	return buf[:size], true, true
+}
+
+func (c *catFile) close() {
+	if c == nil {
+		return
+	}
+	c.in.Close()
+	_ = c.cmd.Wait()
 }
 
 func (r repo) now(path string) ([]byte, bool) {
@@ -89,7 +213,11 @@ func splitZ(b []byte) []string {
 // ADR releases, then the released ones. The base must contain
 // .agents/bmax.yml; the caller handles an unborn HEAD or a first install.
 func Check(root, base string) (violations, released []Loosening, err error) {
-	r := repo{root, base}
+	r := repo{root: root, base: base, cat: newCatFile(root)}
+	defer r.cat.close()
+	if r.diff, err = r.touched(); err != nil {
+		return nil, nil, fmt.Errorf("cannot list the changes against %s: %v", base, err)
+	}
 	baseYML, ok := r.atBase(bmaxFile)
 	if !ok {
 		return nil, nil, fmt.Errorf("%s does not exist at %s", bmaxFile, base)
@@ -200,6 +328,9 @@ func (repo) configLoosenings(old, cur *config.Config, add func(target, what, alt
 		}
 		if cs.Retries > os_.Retries {
 			add(ref, "retries raised", "")
+		}
+		if !os_.Reusable() && cs.Reusable() {
+			add(ref, "reuse enabled", "") // a stored PASS can now stand in for a run
 		}
 		if os_.Class == "security" && cs.Class != "security" {
 			add(ref, "class changed from security", "")
@@ -432,9 +563,12 @@ func (r repo) guides(old, cur *config.Config, add func(target, what, alt string)
 func (r repo) acceptedADRs(old *config.Config, add func(target, what, alt string)) int {
 	dir := strings.TrimSuffix(old.ADRDir, "/")
 	n := 0
-	for _, f := range r.baseFiles(dir + "/") {
-		ob, _ := r.atBase(f)
-		if StatusOf(string(ob)) != "accepted" {
+	for _, f := range r.diff {
+		if !strings.HasPrefix(f, dir+"/") {
+			continue
+		}
+		ob, existed := r.atBase(f)
+		if !existed || StatusOf(string(ob)) != "accepted" {
 			continue
 		}
 		cb, exists := r.now(f)
@@ -451,15 +585,14 @@ func (r repo) acceptedADRs(old *config.Config, add func(target, what, alt string
 }
 
 func (r repo) strictness(add func(target, what, alt string)) {
-	out, err := scope.Git(r.root, "ls-tree", "-r", "--name-only", "-z", r.base)
-	if err != nil {
-		return
-	}
-	for _, f := range splitZ(out) {
+	for _, f := range r.diff {
 		if !isStrictnessFile(f) {
 			continue
 		}
-		ob, _ := r.atBase(f)
+		ob, existed := r.atBase(f)
+		if !existed {
+			continue
+		}
 		cb, exists := r.now(f)
 		for _, w := range strictnessLoosenings(f, string(ob), string(cb), exists) {
 			add(f, w, "")

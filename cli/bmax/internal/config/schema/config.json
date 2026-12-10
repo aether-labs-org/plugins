@@ -50,6 +50,7 @@
         "reports": { "type": "string" },
         "files": { "type": "string" },
         "pass_files": { "type": "boolean", "default": true },
+        "reuse": { "type": "boolean", "default": true, "description": "false: always run, never reuse a stored PASS (scripts with inputs outside git: integration tests, advisory databases)" },
         "timeout": { "type": "string", "default": "10m" },
         "retries": { "type": "integer", "minimum": 0, "maximum": 3 },
         "class": { "enum": ["security", "correctness", "heuristic"] },

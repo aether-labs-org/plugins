@@ -55,7 +55,9 @@
     "cwd": { "type": "string" },
     "timeout_ms": { "type": "integer" },
     "started_at": { "type": "string", "format": "date-time" },
-    "finished_at": { "type": "string", "format": "date-time" }
+    "finished_at": { "type": "string", "format": "date-time" },
+    "reuse_key": { "type": "string", "description": "key under which a PASS of this run may be reused; absent when the script is not eligible" },
+    "reused_from": { "type": "string", "pattern": "^\\d{8}-\\d{6}-[0-9a-f]{4}$", "description": "set when the result was taken from this earlier run instead of executing the script" }
   },
   "$defs": {
     "finding": {

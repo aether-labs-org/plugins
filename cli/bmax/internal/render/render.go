@@ -35,13 +35,35 @@ func name(res result.Result) string {
 	return path.Base(first)
 }
 
+// Now is the clock of the age of a reused result; tests replace it.
+var Now = time.Now
+
+// age renders how long ago a result was produced: "4m", "2h10m", "<1m".
+func age(d time.Duration) string {
+	switch {
+	case d < time.Minute:
+		return "<1m"
+	case d < time.Hour:
+		return fmt.Sprintf("%dm", int(d/time.Minute))
+	}
+	h, m := int(d/time.Hour), int(d%time.Hour/time.Minute)
+	if m == 0 {
+		return fmt.Sprintf("%dh", h)
+	}
+	return fmt.Sprintf("%dh%dm", h, m)
+}
+
 func header(res result.Result) string {
 	code := "-"
 	if res.ExitCode != nil {
 		code = fmt.Sprint(*res.ExitCode)
 	}
+	status := strings.ToUpper(string(res.Status))
+	if res.ReusedFrom != "" {
+		status += fmt.Sprintf(" (reused from run %s, %s ago)", res.ReusedFrom, age(Now().Sub(res.FinishedAt)))
+	}
 	return fmt.Sprintf("%s  %s  exit=%s  %s  %s  [run %s]",
-		name(res), strings.ToUpper(string(res.Status)), code, Duration(res.DurationMS), res.Summary, res.ID)
+		name(res), status, code, Duration(res.DurationMS), res.Summary, res.ID)
 }
 
 // ansi matches terminal escape sequences: CSI (colours, cursor moves), OSC
@@ -209,6 +231,13 @@ func Gate(r gate.Result) string {
 		}
 		block := strings.TrimRight(Run(sr, red), "\n")
 		body = append(body, strings.Split(block, "\n")...)
+	}
+	if len(r.TreeChanged) > 0 {
+		warn := "warning: the gate changed the tree: " + clean(strings.Join(r.TreeChanged, ", "))
+		if r.TreeChangedMore > 0 {
+			warn += fmt.Sprintf(" and %d more", r.TreeChangedMore)
+		}
+		body = append(body, warn+" - add build outputs to .gitignore, or make the script not write")
 	}
 	verdict := GateVerdict(r)
 	if len(body)+1 > MaxGateLines {

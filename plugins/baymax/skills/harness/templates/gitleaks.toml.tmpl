@@ -1,18 +1,22 @@
-# .gitleaks.toml - written by the Baymax harness skill; edit it only with an ADR (the secrets script lists it in config:).
+# .gitleaks.toml - written by the Baymax harness skill; edit it only with an ADR (the secrets scripts list it in config:).
 #
-# gitleaks scans every file under the path, git-ignored ones included (node_modules aside, which its default rules skip): build
-# output, virtualenvs, local worktrees, generated code. It has no option to honour .gitignore, so each ignored directory is
-# allow-listed here, one entry per directory that `scripts/discover.sh` reports as `ignored-dir`. Never allow-list a directory that
-# holds tracked files, and never use a pattern broader than the directory.
+# The secrets scripts run gitleaks in its git modes: `gitleaks git --pre-commit` (unstaged changes to tracked files, in the
+# fast gate) and `gitleaks git --staged` (the content staged for the commit, in the commit gate). Both read only what git tracks or
+# stages, so git-ignored files (build output, virtualenvs, local worktrees, a local .env) are never scanned and nothing has to
+# be allow-listed for them. Gap: a secret in a new untracked file is caught when it is staged, at the commit gate.
+# `git commit -a` and `git commit <paths>` stage into a temporary index, not .git/index: `secrets-staged` reads it as
+# GIT_INDEX_FILE="$BMAX_GIT_INDEX_FILE" (bmax passes the index of the commit under that name), so keep that prefix.
+#
+# This file holds real exceptions only (a known test fixture, a documented example key): one [[allowlists]] entry each, with a
+# description that says why, as narrow as the path or the regex of the finding.
 #
 # Without `useDefault = true` the default rules are lost and the scan finds nothing, silently.
-# Entries are regular expressions matched against the path from the repository root: escape dots (\.claude/worktrees/).
 # [[allowlists]] is verified on gitleaks 8.30.1; the older [allowlist] table is accepted there as well.
 [extend]
 useDefault = true
 
-[[allowlists]]
-description = "git-ignored directories (gitleaks cannot read .gitignore)"
-paths = [
-  '''(^|/)<ignored-dir>/''',
-]
+# [[allowlists]]
+# description = "documented example key in the README"
+# paths = [
+#   '''^docs/example\.md$''',
+# ]

@@ -51,7 +51,7 @@ SECRET='wJalrXUtnFEMI/K7MDENG' # gitleaks:allow (fake secret: redaction test fix
 
 # ------------------------------------------------------------------ version and usage
 r="$(krepo)"
-k "$r" version; [ "$rc" -eq 0 ] && [ "$out" = "bmax 0.5.0-dev" ]; check "bmax version prints bmax 0.5.0-dev" $?
+k "$r" version; [ "$rc" -eq 0 ] && [ "$out" = "bmax 0.6.0-dev" ]; check "bmax version prints bmax 0.6.0-dev" $?
 k "$r"; [ "$rc" -eq 64 ]; check "bmax with no arguments exits 64" $?
 k "$r" run a b; [ "$rc" -eq 64 ]; check "usage: bmax run <script> <extra> without -- exits 64" $?
 k "$r" run --timeout x -- true; [ "$rc" -eq 64 ]; check "usage: bmax run with a bad --timeout exits 64" $?

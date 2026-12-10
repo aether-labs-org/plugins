@@ -141,8 +141,9 @@ func dirSize(dir string) int64 {
 }
 
 // Prune removes the oldest runs until at most maxRuns remain and they use at
-// most maxBytes. It never removes current and ignores names that are not IDs.
-func Prune(root, current string, maxRuns int, maxBytes int64) error {
+// most maxBytes. It never removes current or a run in keep (the evidence a
+// reusable result points to; keep may be nil) and ignores names that are not IDs.
+func Prune(root, current string, maxRuns int, maxBytes int64, keep map[string]bool) error {
 	base := runsDir(root)
 	des, err := os.ReadDir(base)
 	if err != nil {
@@ -168,7 +169,7 @@ func Prune(root, current string, maxRuns int, maxBytes int64) error {
 		if count <= maxRuns && total <= maxBytes {
 			break
 		}
-		if e.id == current {
+		if e.id == current || keep[e.id] {
 			continue
 		}
 		if err := os.RemoveAll(filepath.Join(base, e.id)); err != nil {

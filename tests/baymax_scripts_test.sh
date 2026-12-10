@@ -82,7 +82,7 @@ printf '%s\n' "$(cd "$r2" && bash "$SC/discover.sh")" | grep -qE "^runtime${TAB}
 printf 'v22\n' > "$r2/.nvmrc"
 printf '%s\n' "$(cd "$r2" && bash "$SC/discover.sh")" | grep -qE "^runtime${TAB}node${TAB}[^,${TAB}]+, \.nvmrc$"; check "discover: runtime reports a .nvmrc pin" $?
 
-# ignored harness paths and ignored directories (round 3)
+# ignored harness paths (round 3; the ignored directories are no longer listed: the secrets scan reads only what git tracks or stages)
 r="$(mkrepo typescript)"
 mkdir -p "$r/node_modules/x" "$r/build/out" "$r/.claude/worktrees/w" "$r/.claude/skills/local"
 echo m > "$r/node_modules/x/a.js"; echo b > "$r/build/out/b.js"; echo s > "$r/.claude/skills/local/SKILL.md"
@@ -91,8 +91,7 @@ before="$(snapshot "$r")"
 out="$(cd "$r" && bash "$SC/discover.sh" 2>&1)"
 for p in .claude/settings.json .claude/agents/baymax-reviewer.md; do has_line "$out" "$(line ignored "$p")"; check "discover: a broad .claude/ rule -> ignored $p" $?; done
 ! printf '%s\n' "$out" | grep -qE "^ignored${TAB}(AGENTS.md|CLAUDE.md|\.agents/bmax\.yml|\.agents/bin/bmax)$"; check "discover: harness paths the rules do not hide are not reported" $?
-for d in node_modules/ build/ .claude/; do has_line "$out" "$(line ignored-dir "$d")"; check "discover: ignored-dir $d" $?; done
-! printf '%s\n' "$out" | grep -qE "^ignored-dir${TAB}\.claude/.+"; check "discover: only the top-most ignored directory is listed (not .claude/skills/ inside .claude/)" $?
+! printf '%s\n' "$out" | grep -q "^ignored-dir"; check "discover: ignored directories are not listed (the secrets scan no longer needs them)" $?
 [ "$(snapshot "$r")" = "$before" ]; check "discover with ignore rules leaves the tree unchanged" $?
 # a narrow rule: only the exact path
 printf '.claude/*\n!.claude/settings.json\n!.claude/agents/\n' > "$r/.gitignore"
@@ -101,13 +100,6 @@ out="$(cd "$r" && bash "$SC/discover.sh" 2>&1)"
 printf 'AGENTS.md\n.agents/\n' > "$r/.gitignore"
 out="$(cd "$r" && bash "$SC/discover.sh" 2>&1)"
 has_line "$out" "$(line ignored AGENTS.md)" && has_line "$out" "$(line ignored .agents/bmax.yml)" && has_line "$out" "$(line ignored .agents/bin/bmax)" && has_line "$out" "$(line ignored .agents/githooks/pre-commit)"; check "discover: ignored lists AGENTS.md and the .agents/ paths when they are ignored" $?
-# the cap
-r3="$(mkrepo typescript)"
-for i in $(seq 1 60); do mkdir -p "$r3/gen$i/sub"; echo x > "$r3/gen$i/sub/f"; done
-printf 'gen*/\n' > "$r3/.gitignore"
-out="$(cd "$r3" && bash "$SC/discover.sh" 2>&1)"
-[ "$(printf '%s\n' "$out" | grep -c "^ignored-dir${TAB}")" -eq 50 ] && printf '%s\n' "$out" | grep -qE "^ignored-dir-truncated${TAB}10${TAB}"; check "discover: at most 50 ignored-dir lines, then ignored-dir-truncated says how many were left out" $?
-
 # instruction files, agent hooks, .agents/ and bmax
 r="$(mkrepo typescript)"
 mkdir -p "$r/.agents" "$r/.claude" "$r/.github" "$r/pkg"
@@ -154,7 +146,9 @@ before="$(snapshot "$r")"
 out="$(M tree 2)"
 printf '%s\n' "$out" | grep -qE "^[0-9]+${TAB}src/main"; check "measure tree 2: count<TAB>dir" $?
 out="$(M imports java com.acme)"
-has_line "$out" "domain${TAB}adapter${TAB}1" && has_line "$out" "adapter${TAB}domain${TAB}1"; check "measure imports java: the matrix between packages" $?
+has_line "$out" "domain${TAB}adapter${TAB}1" && has_line "$out" "adapter${TAB}domain${TAB}1"; rc=$?; check "measure imports java: the matrix between packages" $rc
+# failed once in ~420 runs (2026-12-10, pre-push) and never since: show what it saw, to find the cause next time
+[ "$rc" -eq 0 ] || { printf 'measure imports java printed:\n%s\ngit ls-files:\n' "$out"; (cd "$r" && git ls-files); }
 out="$(M imports python app)"
 has_line "$out" "domain${TAB}infra${TAB}1" && has_line "$out" "infra${TAB}domain${TAB}1"; check "measure imports python: the matrix between packages" $?
 out="$(M imports ts web/src)"

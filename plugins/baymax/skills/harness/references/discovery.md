@@ -28,15 +28,12 @@ the first run.
 
 ## Ignore rules
 
-`discover.sh` prints two kinds of lines about `.gitignore`:
+`discover.sh` prints one kind of line about `.gitignore`:
 
 - `ignored <path>` for each harness path the current rules would hide (`.claude/settings.json`, `.claude/agents/baymax-reviewer.md`,
   `.github/agents/baymax-reviewer.agent.md`, `.agents/bmax.yml`, `.agents/bin/bmax`, `.agents/githooks/pre-commit`, `AGENTS.md`,
   `CLAUDE.md`). A hidden harness file is not versioned: nobody gets it on a clone. It answers for files not written yet too.
   Raise it before proposing any file; the fix is in [rounds](rounds.md) (write order, `.gitignore`).
-- `ignored-dir <dir>` for each ignored directory of the repository (the top-most of each tree; at most 50, then one
-  `ignored-dir-truncated <n>` line says how many were left out). The secrets scan needs them: see `.gitleaks.toml` in
-  [rounds](rounds.md). Drop any directory that holds tracked files or harness files before you use the list.
 
 ## What to read besides the scripts
 

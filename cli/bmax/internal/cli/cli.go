@@ -27,11 +27,13 @@ import (
 	"github.com/aether-labs-org/plugins/cli/bmax/internal/reduce"
 	"github.com/aether-labs-org/plugins/cli/bmax/internal/render"
 	"github.com/aether-labs-org/plugins/cli/bmax/internal/result"
+	"github.com/aether-labs-org/plugins/cli/bmax/internal/reuse"
 	"github.com/aether-labs-org/plugins/cli/bmax/internal/root"
 	"github.com/aether-labs-org/plugins/cli/bmax/internal/run"
 	"github.com/aether-labs-org/plugins/cli/bmax/internal/scope"
 	"github.com/aether-labs-org/plugins/cli/bmax/internal/script"
 	"github.com/aether-labs-org/plugins/cli/bmax/internal/setup"
+	"github.com/aether-labs-org/plugins/cli/bmax/internal/trace"
 	"github.com/aether-labs-org/plugins/cli/bmax/internal/tree"
 )
 
@@ -45,7 +47,7 @@ const (
 )
 
 // Version is set from main.version.
-var Version = "0.5.0-dev"
+var Version = "0.6.0-dev"
 
 // Stdin is where the hooks read the agent's payload.
 var Stdin io.Reader = os.Stdin
@@ -54,7 +56,7 @@ const usage = `usage:
   bmax run [--all] [--json] <script> [-- extra args...]
   bmax run [--timeout D] [--json] -- <command...>
   bmax show <id> [--failures|--full|--json]
-  bmax gate <name> [--all] [--json]
+  bmax gate <name> [--all] [--fresh] [--json]
   bmax measure <script>
   bmax guard [--json]
   bmax check [--strict] [--measure]
@@ -71,6 +73,10 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprint(stderr, usage)
 		return ExitUsage
+	}
+	if trace.Enabled() {
+		// the command line may hold a secret (bmax run -- curl -H "Authorization: ..."): the trace file is not evidence
+		defer trace.Span("cmd " + redact.New(os.Environ()).String(strings.Join(args, " ")))()
 	}
 	switch args[0] {
 	case "version":
@@ -165,6 +171,7 @@ func parseRun(args []string) (runArgs, error) {
 // findRoot returns the root of a command: BMAX_ROOT when set (the wrapper of a
 // repository exports it), else the repository that contains the working directory.
 func findRoot(stderr io.Writer) (string, int) {
+	defer trace.Span("findRoot")()
 	if v := os.Getenv(root.EnvVar); v != "" {
 		r, err := root.FromEnv(v)
 		if err != nil {
@@ -189,6 +196,7 @@ func findRoot(stderr io.Writer) (string, int) {
 // checkPin compares the binary with .agents/bmax.lock. A repository with no
 // lock is unpinned (the wrapper is what requires one) and passes.
 func checkPin(rootDir string, stderr io.Writer) int {
+	defer trace.Span("checkPin")()
 	l, err := lock.Read(filepath.Join(rootDir, ".agents", "bmax.lock"))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -253,7 +261,8 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 	if timeout == 0 {
 		timeout = run.DefaultTimeout
 	}
-	out := run.Run(ctx, run.Spec{Argv: ra.argv, Dir: rootDir, Timeout: timeout}, w)
+	idx, _ := tree.IndexFile(rootDir)
+	out := run.Run(ctx, run.Spec{Argv: ra.argv, Dir: rootDir, Env: append(os.Environ(), "BMAX_GIT_INDEX_FILE="+idx), Timeout: timeout}, w)
 	if err := w.Close(); err != nil {
 		fmt.Fprintf(stderr, "bmax: writing the log: %v\n", err)
 	}
@@ -285,7 +294,7 @@ func cmdRun(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "bmax: cannot write meta.json: %v\n", err)
 		return ExitError
 	}
-	if err := evidence.Prune(rootDir, ev.ID, evidence.MaxRuns, evidence.MaxBytes); err != nil {
+	if err := evidence.Prune(rootDir, ev.ID, evidence.MaxRuns, evidence.MaxBytes, reuse.Pinned(rootDir)); err != nil {
 		fmt.Fprintf(stderr, "bmax: warning: pruning old runs: %v\n", err)
 	}
 
@@ -316,13 +325,29 @@ func cmdRunScript(rootDir string, ra runArgs, stdout, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	ex := script.Exec{Root: rootDir, Cfg: cfg, Changes: scope.Worktree, All: ra.all, BmaxVersion: Version}
+	ex := script.Exec{Root: rootDir, Cfg: cfg, Changes: scope.Worktree, All: ra.all, NoLookup: true, BmaxVersion: Version}
+	if st, err := tree.Capture(rootDir, ex.Changes, ex.All); err == nil {
+		ex.State = &st
+	}
 	res, err := ex.Script(ctx, ra.script, ra.argv)
 	if err != nil {
 		fmt.Fprintf(stderr, "bmax: %v\n", err)
 		return ExitError
 	}
+	forgetRun(rootDir, res)
 	return printResult(rootDir, res, ra.json, stdout, stderr)
+}
+
+// forgetRun drops the stored PASS a failed (or retried) `bmax run <script>` contradicts. The gate lock serialises it with
+// a gate that writes the same file; a gate that holds it for longer than a moment is not waited for: it reads the file again
+// when it stores, so the removal still stands.
+func forgetRun(rootDir string, res result.Result) {
+	if release, err := gate.Acquire(rootDir, 2*time.Second); err == nil {
+		defer release()
+	}
+	if err := reuse.Forget(rootDir, []result.Result{res}); err != nil {
+		fmt.Fprintf(os.Stderr, "bmax: warning: forgetting a stored result: %v\n", err)
+	}
 }
 
 // printResult writes a result as JSON or as the compact text and returns its exit code.
@@ -430,6 +455,7 @@ var withValidator config.WithValidator = builtin.Default().Validator()
 // loadConfig loads and validates bmax.yml at the root. Problems are printed
 // one per line and the exit code is returned (0 when the config is valid).
 func loadConfig(rootDir string, stderr io.Writer) (*config.Config, int) {
+	defer trace.Span("loadConfig")()
 	c, err := config.LoadValid(rootDir, withValidator)
 	if err == nil {
 		return c, 0
@@ -480,13 +506,15 @@ func cmdSchema(args []string, stdout, stderr io.Writer) int {
 
 func cmdGate(args []string, stdout, stderr io.Writer) int {
 	var name string
-	var all, asJSON bool
+	var all, asJSON, fresh bool
 	for _, a := range args {
 		switch {
 		case a == "--all":
 			all = true
 		case a == "--json":
 			asJSON = true
+		case a == "--fresh":
+			fresh = true
 		case strings.HasPrefix(a, "-"):
 			return usageErr(stderr, "gate: unknown flag %q", a)
 		case name == "":
@@ -514,7 +542,7 @@ func cmdGate(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	ex := script.Exec{Root: rootDir, Cfg: cfg, All: all, BmaxVersion: Version}
+	ex := script.Exec{Root: rootDir, Cfg: cfg, All: all, Fresh: fresh, BmaxVersion: Version}
 	r, err := gate.Run(ctx, ex, name)
 	if err != nil {
 		fmt.Fprintf(stderr, "bmax: %v\n", err)
@@ -683,7 +711,9 @@ func hookPreToolUse(setup bool, stdout io.Writer) int {
 	if err != nil {
 		return fail("the hook payload is not JSON: " + err.Error())
 	}
+	endProj := trace.Span("hook.project")
 	rootDir, err := hookProject(p.Cwd, setup)
+	endProj()
 	if err != nil {
 		if errors.Is(err, root.ErrNotGit) {
 			return fail("the working directory is not in a git repository")
@@ -712,7 +742,10 @@ func hookPreToolUse(setup bool, stdout io.Writer) int {
 			}
 		}
 	}
-	hook.WritePreToolUse(stdout, hook.PreToolUse(rootDir, cfg, p, setup))
+	endDecide := trace.Span("hook.decide")
+	d := hook.PreToolUse(rootDir, cfg, p, setup)
+	endDecide(d.Kind)
+	hook.WritePreToolUse(stdout, d)
 	return 0
 }
 

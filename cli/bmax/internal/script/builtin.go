@@ -32,17 +32,22 @@ func (e Exec) runBuiltin(s config.Script, scoped []string, res *result.Result, l
 	files := scoped
 	var err error
 	if s.Files == "" {
-		if e.All {
+		switch {
+		case e.State != nil:
+			files = e.State.Changed // what the gate captured: the same files the reuse key describes
+		case e.All:
 			files, err = scope.Candidates(e.Root)
-		} else {
+		default:
 			files, err = scope.Changed(e.Root, e.Changes)
 		}
 		if err != nil {
 			return finish(result.Error, "cannot list files: "+err.Error(), nil)
 		}
 	}
-	base, err := scope.BranchBase(e.Root)
-	if err != nil {
+	var base string
+	if e.State != nil {
+		base = e.State.BranchBase // the base the reuse key holds
+	} else if base, err = scope.BranchBase(e.Root); err != nil {
 		return finish(result.Error, "cannot resolve the branch base: "+err.Error(), nil)
 	}
 	out := b.Run(builtin.Context{

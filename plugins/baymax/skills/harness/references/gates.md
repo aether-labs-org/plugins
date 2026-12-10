@@ -16,7 +16,7 @@ scripts:
     class: correctness
 gates:
   fast:   { scripts: [guard, secrets, typecheck, lint], changes: worktree, ceiling: 30s }
-  commit: { scripts: [guard, secrets, memory, lint], changes: staged, ceiling: 30s }
+  commit: { scripts: [guard, secrets-staged, memory, lint], changes: staged, ceiling: 30s }
   slow:   { scripts: [guard, test, merge-check], changes: branch, ceiling: 10m }
 ```
 
@@ -36,12 +36,13 @@ cannot be redeclared).
   `line`, `col`, `rule`, `severity`, `message`; indented lines after a match continue its message). A parser enriches a failure;
   it never turns a non-zero exit into a pass. No format means only the exit code and a generic reduction.
 - `reports`: where a report file lands, when the tool does not write to stdout. A declared report that is missing, or older than
-  the run, is an error. Gradle skips up-to-date tasks, so clean the task first.
+  the run, is an error. Gradle skips up-to-date tasks, so clean the task first (`cleanTest test --build-cache`: the cache restores the report with a fresh mtime, see [stack-jvm](stack-jvm.md)).
 - `class`: `security` (never a baseline; a skipped one fails the gate), `correctness`, `heuristic` (the only class that takes a TSV
   baseline).
 - `baseline`: a TSV baseline makes the script a ratchet: findings per file may only shrink, and the tool's exit code is ignored in
   favour of the comparison. A script without one is strict.
 - `requires`: executables that must be on the PATH; absent means `skip` naming the tool. Exit 127 without `requires` is the same.
+- `reuse: false` opts a script out of result reuse (see below): it always runs. Use it for scripts with inputs git does not see.
 - `timeout` (default 10m), `retries` (0 to 3, on `fail` only; `error` is never retried; a pass after a retry is `pass (flaky: k/n)`).
 - `config`: files whose change is a loosening (the linter configuration, the architecture tool configuration, a mutation
   threshold file). They are protected and `guard` reports any change.
@@ -87,12 +88,46 @@ test-presence:
       - '^src/(.*)\.ts$|test/$1.test.ts'     # src/a/b.ts is expected to have test/a/b.test.ts
 ```
 
+## Result reuse
+
+A gate does not run a script a second time on the exact same state. Each script has a **key**: the bmax version, OS and
+architecture, HEAD, a digest of the index, the work tree (the diff against HEAD plus the content of untracked files and of files
+flagged skip-worktree or assume-unchanged), the base of the gate's `changes` (a ref in `BMAX_GUARD_BASE` counts as the commit it
+resolves to), the script's configuration, the files it receives, and the path, size and mtime of every `requires:` binary
+(a JDK or gitleaks upgrade invalidates it). A PASS is stored under `.agents/run/reuse.json` and reused by any gate (the Stop
+hook, `bmax gate`, the pre-commit and pre-push hooks) while the key is the same and the entry is younger than **24 hours**; the
+output says `PASS (reused from run <id>, <age> ago)` and the JSON result carries `reused_from`. Staging a file, committing or
+editing anything changes the key, so the evidence of the earlier run is never presented for another state.
+
+What is never reused:
+
+- a script with `reuse: false` (put it on integration and e2e tests, and on an SCA scanner with its own advisory database: their
+  inputs are outside git; the guard treats turning it back on as a loosening);
+- a PASS after a retry (it was flaky), a failure, a skip, an error;
+- `merge-check` and `branch-name` (they read the upstream and the branch name, which are not in the key), the commit message check;
+- anything in a repository with `.gitmodules`; anything in a gate run with `bmax gate <name> --fresh` or `BMAX_FRESH=1` (for
+  example `BMAX_FRESH=1 git push`); `bmax run <script>` always runs and stores nothing: only gates store a PASS;
+- a gate run under another index than `.git/index` (`git commit -a` and `git commit <paths>` hand the hook a temporary one):
+  nothing is looked up and nothing is stored, and the Stop-hook check is false;
+- the PASSes of a gate that changed the work tree: nothing is stored, and the output warns `the gate changed the tree: <paths> -
+  add build outputs to .gitignore, or make the script not write`.
+
+A failure, an error or a PASS that needed a retry on the state a PASS was stored for **forgets** that PASS (after a gate, also under
+`--fresh`, and after `bmax run <script>`), so the next gate runs the script again.
+
+Variables that change what a script selects or how it runs (`PYTEST_ADDOPTS`, `MAVEN_ARGS`, `GRADLE_OPTS`, `JAVA_TOOL_OPTIONS`, ...)
+are not in the key: run the gate with `--fresh` when they are set.
+
+The 24 hours cap the age of a verdict against drift outside git (tests that depend on the date, a republished `SNAPSHOT`, a tool
+that is not in `requires:`); the key, `reuse: false` and `--fresh` are what keep a reuse correct. Evidence pruning keeps the run
+behind the newest stored PASS of each script, so the evidence of a reused slow gate survives the gates in between.
+
 ## Choosing the gate of a script
 
 | Gate | Runs | Put here | Keep out |
 | --- | --- | --- | --- |
 | `fast` (Stop hook, `changes: worktree`) | at the end of each agent turn | types, lint, secrets, cheap builtins; inside 30 seconds | anything that needs a network, a database, a browser |
-| `commit` (pre-commit, `changes: staged`) | before each commit | secrets, memory, lint on staged files | the test suite |
+| `commit` (pre-commit, `changes: staged`) | before each commit | secrets (`gitleaks git --staged`), memory, lint on staged files | the test suite |
 | `slow` (pre-push, `changes: branch`) | before a push | the test suite, mutation, coverage, SCA, SAST, `merge-check` | nothing: this is where the cost goes |
 
 `staged` narrows the file list only; tools read content from disk. A tool-native "affected" selection (`vitest --changed`, `nx

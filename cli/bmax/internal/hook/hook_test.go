@@ -367,9 +367,8 @@ func TestStopSilentOnGreenUnchanged(t *testing.T) {
 		t.Fatalf("first green run: %q", out)
 	}
 	// the gate would fail now, but the tree has not changed since the green run: not even run
-	st := loadState(d)
-	if st.Green == "" {
-		t.Fatal("green state not stored")
+	if _, err := os.Stat(filepath.Join(d, ".agents/run/reuse.json")); err != nil {
+		t.Fatal("the PASSes of the green run were not stored")
 	}
 	if out, _ := runStop(t, d, false); out != "" {
 		t.Fatalf("unchanged tree: %q", out)
@@ -427,8 +426,8 @@ func TestStopRecoversAfterFix(t *testing.T) {
 	if out, _ := runStop(t, d, false); out != "" {
 		t.Fatalf("fixed: %q", out)
 	}
-	if loadState(d).Green == "" {
-		t.Error("green not stored after the fix")
+	if _, err := os.Stat(filepath.Join(d, ".agents/run/reuse.json")); err != nil {
+		t.Error("the PASSes were not stored after the fix")
 	}
 }
 
@@ -615,8 +614,8 @@ func TestStopSameFailureOnANewTurnDoesNotBlockAgain(t *testing.T) {
 		if !strings.Contains(errb, "the agent stopped with this failure") {
 			t.Errorf("stderr = %q", errb)
 		}
-		if st := loadState(d); st.Green != "" || st.Relayed == "" {
-			t.Errorf("state after the message path: %+v (not green, failure remembered)", st)
+		if st := loadState(d); st.Relayed == "" {
+			t.Errorf("state after the message path: %+v (failure remembered)", st)
 		}
 	}
 }
@@ -645,8 +644,8 @@ func TestStopFailureAfterGreenBlocksAgain(t *testing.T) {
 		t.Fatalf("green: %q", out)
 	}
 	st := loadState(d)
-	if st.Green == "" || st.Relayed != "" {
-		t.Fatalf("green must store the tree and forget the relayed failure: %+v", st)
+	if st.Relayed != "" {
+		t.Fatalf("green must forget the relayed failure: %+v", st)
 	}
 	write(t, d, "FAIL", "x") // the very same failure comes back after a green
 	out, _ := runStop(t, d, false)
@@ -679,5 +678,37 @@ func TestInterceptionSkipsVersionAndHelp(t *testing.T) {
 		if dec := PreToolUse(d, cfg, Payload{Tool: "Bash", Command: c, Cwd: d}, false); dec.Kind != "deny" {
 			t.Errorf("%q should still be denied: %+v", c, dec)
 		}
+	}
+}
+
+// The wrapper trusts a stamp in bmax's binary cache: whoever can write it can have a replaced binary run. The cache
+// is as protected as the user-level settings.
+func TestBinaryCacheDenied(t *testing.T) {
+	d, cfg := project(t)
+	home, _ := filepath.EvalSymlinks(t.TempDir())
+	t.Setenv("HOME", home)
+	xdg := filepath.Join(home, "xdgcache")
+	t.Setenv("XDG_CACHE_HOME", xdg)
+	for _, p := range []string{
+		filepath.Join(home, ".cache/bmax/0.5.0/bmax.verified"),
+		filepath.Join(home, "Library/Caches/bmax/0.5.0/bmax"),
+		filepath.Join(home, "AppData/Local/bmax/0.5.0/bmax.verified"),
+		filepath.Join(xdg, "bmax/0.5.0/bmax.verified"),
+	} {
+		// a protected write is handed to the human ("ask"), a shell write is refused ("deny")
+		if dec := PreToolUse(d, cfg, Payload{Tool: "Write", FilePath: p, Cwd: d}, false); dec.Kind == "allow" {
+			t.Errorf("Write %s: %+v", p, dec)
+		}
+	}
+	for _, c := range []string{
+		"touch ~/.cache/bmax/0.5.0/bmax.verified",
+		"cp /tmp/x $HOME/.cache/bmax/0.5.0/bmax",
+	} {
+		if dec := PreToolUse(d, cfg, Payload{Tool: "Bash", Command: c, Cwd: d}, false); dec.Kind != "deny" {
+			t.Errorf("%q: %+v", c, dec)
+		}
+	}
+	if dec := PreToolUse(d, cfg, Payload{Tool: "Write", FilePath: filepath.Join(home, ".cache/other/x"), Cwd: d}, false); dec.Kind != "allow" {
+		t.Errorf("another cache must stay writable: %+v", dec)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/aether-labs-org/plugins/cli/bmax/internal/config"
 )
@@ -46,9 +47,19 @@ func Command(s config.Script, files, extra []string, report string) []string {
 	return []string{"bash", "-o", "pipefail", "-c", b.String()}
 }
 
+var (
+	maxArgOnce sync.Once
+	maxArg     int
+)
+
 // DefaultMaxArg is ARG_MAX minus a safety margin and the environment, capped at
-// maxCommandArg.
+// maxCommandArg. getconf runs once per process.
 func DefaultMaxArg() int {
+	maxArgOnce.Do(func() { maxArg = defaultMaxArg() })
+	return maxArg
+}
+
+func defaultMaxArg() int {
 	n := 131072
 	if out, err := exec.Command("getconf", "ARG_MAX").Output(); err == nil {
 		if v, err := strconv.Atoi(strings.TrimSpace(string(out))); err == nil && v > 0 {

@@ -4,6 +4,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/aether-labs-org/plugins/cli/bmax/internal/reduce"
@@ -219,5 +220,32 @@ func TestBaselineOverLine(t *testing.T) {
 	got := render.Run(res, reduce.Reduction{})
 	if !strings.Contains(got, "  over baseline .agents/baselines/lint.tsv: a.ts 4>3, b.ts 1>0\n") {
 		t.Errorf("got %q", got)
+	}
+}
+
+func TestRenderReusedAge(t *testing.T) {
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	old := render.Now
+	render.Now = func() time.Time { return now }
+	defer func() { render.Now = old }()
+	cases := map[time.Duration]string{
+		10 * time.Second:               "<1m",
+		4*time.Minute + 30*time.Second: "4m",
+		59 * time.Minute:               "59m",
+		2*time.Hour + 10*time.Minute:   "2h10m",
+		3 * time.Hour:                  "3h",
+	}
+	for ago, want := range cases {
+		r := base(result.Pass, ip(0), "completed")
+		r.ReusedFrom, r.FinishedAt = "20261209-100000-0001", now.Add(-ago)
+		got := lines(render.Run(r, reduce.Reduction{}))[0]
+		wantText := "PASS (reused from run 20261209-100000-0001, " + want + " ago)"
+		if !strings.Contains(got, wantText) {
+			t.Errorf("age %v: %q does not contain %q", ago, got, wantText)
+		}
+	}
+	plain := lines(render.Run(base(result.Pass, ip(0), "completed"), reduce.Reduction{}))[0]
+	if strings.Contains(plain, "reused") {
+		t.Errorf("a result that ran says it was reused: %q", plain)
 	}
 }

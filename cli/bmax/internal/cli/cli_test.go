@@ -20,7 +20,7 @@ func run(args ...string) (string, string, int) {
 
 func TestVersion(t *testing.T) {
 	out, _, rc := run("version")
-	if out != "bmax 0.5.0-dev\n" || rc != 0 {
+	if out != "bmax 0.6.0-dev\n" || rc != 0 {
 		t.Fatalf("out=%q rc=%d", out, rc)
 	}
 }
@@ -202,7 +202,7 @@ func TestRunDeclaredScriptPinMismatch(t *testing.T) {
 	}
 	os.WriteFile(filepath.Join(r, ".agents", "bmax.lock"), []byte(lockText), 0o644)
 	_, errb, rc := run("run", "lint")
-	if rc != cli.ExitError || !strings.Contains(errb, "pin mismatch: bmax.lock pins 9.9.9, this bmax is 0.5.0-dev") {
+	if rc != cli.ExitError || !strings.Contains(errb, "pin mismatch: bmax.lock pins 9.9.9, this bmax is 0.6.0-dev") {
 		t.Fatalf("rc=%d err=%q", rc, errb)
 	}
 	// bmax run -- <cmd>, show, validate and version are exempt
@@ -431,7 +431,7 @@ func TestCheckCommand(t *testing.T) {
 	}
 	os.WriteFile(filepath.Join(r, ".agents", "bmax.lock"), []byte(lockText), 0o644)
 	out, _, rc = run("check")
-	if rc != 0 || !strings.Contains(out, "warn pin-mismatch: pin mismatch: bmax.lock pins 9.9.9, this bmax is 0.5.0-dev") {
+	if rc != 0 || !strings.Contains(out, "warn pin-mismatch: pin mismatch: bmax.lock pins 9.9.9, this bmax is 0.6.0-dev") {
 		t.Fatalf("pin: rc=%d out=%q", rc, out)
 	}
 	writeBmax(t, r, "version: 1\n")

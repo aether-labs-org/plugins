@@ -235,3 +235,20 @@ func TestSchemaNames(t *testing.T) {
 		t.Error("unknown schema name accepted")
 	}
 }
+
+func TestReuseFieldParsed(t *testing.T) {
+	c := mustParse(t, []byte("version: 1\nscripts:\n  it: { run: ./it.sh, reuse: false }\n  unit: { run: ./unit.sh, reuse: true }\n  plain: ./plain.sh\n"))
+	if c.Scripts["it"].Reusable() || c.Scripts["it"].Reuse == nil {
+		t.Error("reuse: false lost")
+	}
+	if !c.Scripts["unit"].Reusable() || !c.Scripts["plain"].Reusable() {
+		t.Error("reuse defaults to true")
+	}
+	_, err := Parse([]byte("version: 1\nscripts:\n  it: { run: ./it.sh, reuse: \"no\" }\n"))
+	if err == nil {
+		t.Fatal(`reuse: "no" accepted`)
+	}
+	if !strings.Contains(err.Error(), "scripts.it") {
+		t.Errorf("the issue should name the script: %v", err)
+	}
+}

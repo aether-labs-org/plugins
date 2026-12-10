@@ -6,7 +6,7 @@
 #
 # Keys: language, runtime, package-manager, test-runner, linter, formatter, type-checker, arch-tool, githook-manager,
 #       instructions, agent-hooks, commit-convention, branch-pattern, ci (informational), agents-dir, bmax, ignored (a harness
-#       path the current ignore rules would hide), ignored-dir / ignored-dir-truncated (the repository's ignored directories).
+#       path the current ignore rules would hide).
 set -uo pipefail
 
 dir="${1:-.}"
@@ -237,20 +237,6 @@ fi
 if [ "$is_git" = 1 ]; then
   for p in .claude/settings.json .claude/agents/baymax-reviewer.md .github/agents/baymax-reviewer.agent.md .agents/bmax.yml \
     .agents/bin/bmax .agents/githooks/pre-commit AGENTS.md CLAUDE.md; do
-    git check-ignore -q --no-index -- "$p" 2>/dev/null && emit ignored "$p" ""
+    if git check-ignore -q --no-index -- "$p" 2>/dev/null; then emit ignored "$p" ""; fi
   done
-  # the ignored directories (directories only, the top-most of each tree), for the secrets scan allowlist and the
-  # .gitignore proposal; the list is capped
-  cap=50
-  idirs="$(git ls-files --others --ignored --exclude-standard --directory 2>/dev/null | grep '/$' | LC_ALL=C sort |
-    awk 'index($0, last) != 1 || last == "" { print; last = $0 }' || true)"
-  if [ -n "$idirs" ]; then
-    n=0; extra=0
-    while IFS= read -r d; do
-      if [ "$n" -lt "$cap" ]; then emit ignored-dir "$d" ""; n=$((n + 1)); else extra=$((extra + 1)); fi
-    done <<EOF_IDIRS
-$idirs
-EOF_IDIRS
-    [ "$extra" -gt 0 ] && emit ignored-dir-truncated "$extra" "more ignored directories not listed (the first $cap are above)"
-  fi
 fi

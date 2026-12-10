@@ -12,8 +12,8 @@ cmp -s "$REPO_ROOT/cli/bmax/wrapper/bmax" "$P/bmax/bin/bmax"; check "plugin: bma
 LOCK="$P/bmax/bmax.lock"
 [ -f "$LOCK" ]; check "plugin: bmax/bmax.lock exists" $?
 grep -qE '^version=[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$' "$LOCK"; check "plugin: bmax.lock has a version= line (x.y.z or x.y.z-rc.N)" $?
-[ "$(grep -cE '^(linux|darwin)-(amd64|arm64)=[0-9a-f]{64}$' "$LOCK")" -eq 4 ]; check "plugin: bmax.lock has the four platform hashes of 64 hex" $?
-[ "$(grep -cvE '^(#.*|version=.*|(linux|darwin)-(amd64|arm64)=[0-9a-f]{64})$' "$LOCK")" -eq 0 ]; check "plugin: bmax.lock has no other lines" $?
+[ "$(grep -cE '^((linux|darwin)-(amd64|arm64)|windows-amd64)=[0-9a-f]{64}$' "$LOCK")" -eq 5 ]; check "plugin: bmax.lock has the five platform hashes of 64 hex (windows-amd64: ADR 0003)" $?
+[ "$(grep -cvE '^(#.*|version=.*|((linux|darwin)-(amd64|arm64)|windows-amd64)=[0-9a-f]{64})$' "$LOCK")" -eq 0 ]; check "plugin: bmax.lock has no other lines" $?
 dev="$(sed -n 's/^VERSION ?= //p' "$REPO_ROOT/cli/bmax/Makefile" | head -1)"
 want="${dev%-dev}"
 locked="$(sed -n 's/^version=//p' "$LOCK")"
@@ -100,8 +100,8 @@ grep -qi 'never chmod' "$SK" && grep -qF 'sh .agents/bin/bmax setup' "$SK" && gr
 grep -qi 'never chmod' "$REF/rounds.md" && grep -qi 'core.hooksPath' "$REF/rounds.md"; check "rounds.md: git hooks are not chmod'ed; bmax setup makes them executable and sets core.hooksPath" $?
 # .gitignore: a broad rule is replaced by the three-line form, never by narrower lines that expose paths
 grep -qF '.claude/*' "$REF/rounds.md" && grep -qF '!.claude/settings.json' "$REF/rounds.md" && grep -qF '!.claude/agents/' "$REF/rounds.md" && grep -qi 'list every path' "$REF/rounds.md"; check "rounds.md: the .claude/* + !settings.json + !agents/ form, and every newly visible path is listed and asked about" $?
-grep -q 'ignored' "$REF/discovery.md" && grep -q 'ignored-dir' "$REF/discovery.md"; check "discovery.md explains the ignored and ignored-dir lines" $?
-grep -qF '.gitleaks.toml' "$REF/rounds.md" && grep -qF 'gitleaks.toml.tmpl' "$REF/rounds.md" && grep -q 'ignored-dir' "$REF/rounds.md"; check "rounds.md: the proposal includes .gitleaks.toml (one allowlist entry per ignored-dir) when secrets is chosen" $?
+grep -q 'ignored' "$REF/discovery.md" && ! grep -q 'ignored-dir' "$REF/discovery.md"; check "discovery.md explains the ignored lines (and no longer the ignored-dir ones)" $?
+grep -qF '.gitleaks.toml' "$REF/rounds.md" && grep -qF 'gitleaks.toml.tmpl' "$REF/rounds.md" && ! grep -q 'ignored-dir' "$REF/rounds.md"; check "rounds.md: the proposal includes .gitleaks.toml (real exceptions only, no entry per ignored directory)" $?
 if command -v claude >/dev/null 2>&1; then
   claude plugin validate "$P" --strict >/dev/null 2>&1; check "claude plugin validate ./plugins/baymax --strict passes" $?
 else

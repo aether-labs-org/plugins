@@ -47,6 +47,7 @@ func TestMatch(t *testing.T) {
 		{".agents/bin/bmax", Engine},
 		{".agents/baselines/lint.tsv", Engine},
 		{".agents/githooks/pre-commit", Engine},
+		{".agents/run/reuse.json", Engine},
 		{".dependency-cruiser.cjs", Config},
 		{".claude/settings.json", AgentHooks},
 		{".claude/settings.local.json", AgentHooks},
@@ -156,6 +157,9 @@ func TestSetupMode(t *testing.T) {
 			t.Errorf("setup mode: %s not protected", p)
 		}
 	}
+	if class, ok := s.Match(".agents/run/reuse.json"); !ok || class != Engine {
+		t.Errorf("setup mode: reuse.json must stay protected (a forged entry is a forged PASS): %q %v", class, ok)
+	}
 	for _, p := range []string{".agents/skills/x/SKILL.md", ".agents/plans/p.md", ".agents/run/handoff.md", ".agents/progress.md", ".agents/lessons.md", "src/a.ts", "README.md", "docs/notes.txt"} {
 		if _, ok := s.Match(p); ok {
 			t.Errorf("setup mode: %s protected", p)
@@ -208,5 +212,30 @@ func TestUserLevelStaysProtectedWhenHomeIsInsideTheRepository(t *testing.T) {
 	s := Load(d, cfg(t), false)
 	if _, ok := s.Match(filepath.Join(d, "home/.claude/settings.json")); !ok {
 		t.Error("a home directory inside the repository (a dotfiles repository) must keep its protection")
+	}
+}
+
+func TestMatchBinaryCache(t *testing.T) {
+	d := repo(t)
+	home, _ := filepath.EvalSymlinks(t.TempDir())
+	t.Setenv("HOME", home)
+	xdg, local := filepath.Join(home, "xdg"), filepath.Join(home, "local")
+	t.Setenv("XDG_CACHE_HOME", xdg)
+	t.Setenv("LOCALAPPDATA", local)
+	s := Load(d, cfg(t), false)
+	for _, p := range []string{
+		filepath.Join(home, ".cache/bmax/0.5.0/bmax"), filepath.Join(home, ".cache/bmax/0.5.0/bmax.verified"),
+		filepath.Join(home, "Library/Caches/bmax/0.5.0/bmax"), filepath.Join(home, "AppData/Local/bmax/0.5.0/bmax"),
+		filepath.Join(xdg, "bmax/0.5.0/bmax.verified"), filepath.Join(local, "bmax/0.5.0/bmax.verified"),
+	} {
+		if _, ok := s.Match(p); !ok {
+			t.Errorf("%s not protected", p)
+		}
+	}
+	if _, ok := s.Match(filepath.Join(home, ".cache/bmaxish/x")); ok {
+		t.Error("a sibling cache directory is not bmax's")
+	}
+	if _, ok := LoadUser().Match(filepath.Join(home, ".cache/bmax/0.5.0/bmax.verified")); !ok {
+		t.Error("the cache is protected outside a harness too")
 	}
 }

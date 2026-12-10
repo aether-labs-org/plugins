@@ -36,6 +36,7 @@ type Script struct {
 	With                            map[string]any
 	Format, Pattern, Reports, Files string
 	PassFiles                       *bool
+	Reuse                           *bool         // false: the script always runs, a stored PASS is never reused
 	Timeout                         time.Duration // default 10m
 	Retries                         int           // 0..3
 	Class                           string        // "security"|"correctness"|"heuristic"|""
@@ -59,6 +60,9 @@ type Gate struct {
 	Changes string // "worktree"|"staged"|"branch"
 	Ceiling time.Duration
 }
+
+// Reusable reports whether a PASS of the script may be reused on an identical state (reuse: false opts out).
+func (s Script) Reusable() bool { return s.Reuse == nil || *s.Reuse }
 
 // PassesFiles reports whether the changed files are appended to the command.
 func (s Script) PassesFiles() bool { return s.PassFiles == nil || *s.PassFiles }

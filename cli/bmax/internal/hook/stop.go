@@ -18,12 +18,11 @@ import (
 	"github.com/aether-labs-org/plugins/cli/bmax/internal/render"
 	"github.com/aether-labs-org/plugins/cli/bmax/internal/result"
 	"github.com/aether-labs-org/plugins/cli/bmax/internal/script"
-	"github.com/aether-labs-org/plugins/cli/bmax/internal/tree"
+	"github.com/aether-labs-org/plugins/cli/bmax/internal/trace"
 )
 
 // stopState is .agents/run/stop-state.json.
 type stopState struct {
-	Green   string `json:"green"`   // tree fingerprint of the last green run
 	Relayed string `json:"relayed"` // failure fingerprint already handed to the agent
 }
 
@@ -45,8 +44,6 @@ func saveState(root string, st stopState) {
 		_ = os.Rename(tmp, statePath(root))
 	}
 }
-
-func treeKey(t result.Tree) string { return t.Head + ":" + t.DiffHash }
 
 // failureFingerprint hashes the failing results: script id, status and
 // file:line:rule of each finding, sorted. The tree is not part of it, so the
@@ -70,8 +67,8 @@ func failureFingerprint(r gate.Result) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// Stop runs the fast gate at the end of an agent turn when the tree changed
-// since the last green result. A failure is handed to the agent once ({"decision":
+// Stop runs the fast gate at the end of an agent turn unless every script of it already has a valid PASS for the
+// current state (the agent ran the gate itself, or the previous turn left the tree as it is). A failure is handed to the agent once ({"decision":
 // "block"}); the same failure (same fingerprint) is not relayed again, on this turn
 // or a later one: the agent may stop and the human is told. An invalid config or a gate that cannot run never blocks. The return
 // value is the exit code of the hook (always 0).
@@ -86,19 +83,25 @@ func Stop(ctx context.Context, root string, p Payload, w, errw io.Writer) int {
 		return 0
 	}
 	st := loadState(root)
-	fp := treeKey(tree.Fingerprint(root))
-	if st.Green != "" && st.Green == fp {
+	ex := script.Exec{Root: root, Cfg: cfg, BmaxVersion: Version}
+	endReusable := trace.Span("stop.reusable")
+	skip := gate.Reusable(ex, "fast")
+	endReusable(fmt.Sprint(skip))
+	if skip {
+		// green through reuse: the failure the agent was told about is over, a recurrence is a new occurrence
+		if st.Relayed != "" {
+			saveState(root, stopState{})
+		}
 		return 0
 	}
-	ex := script.Exec{Root: root, Cfg: cfg, BmaxVersion: Version}
 	r, err := gate.Run(ctx, ex, "fast")
 	if err != nil {
 		writeSystemMessage(w, "bmax: the fast gate did not run: "+firstLine(err.Error()))
 		return 0
 	}
 	if r.Status == result.Pass {
-		// green: remember the tree, forget the relayed failure (a recurrence after a fix is a new occurrence)
-		saveState(root, stopState{Green: fp})
+		// green: the PASSes are stored by the gate; forget the relayed failure (a recurrence after a fix is a new occurrence)
+		saveState(root, stopState{})
 		return 0
 	}
 	ff := failureFingerprint(r)
@@ -108,7 +111,7 @@ func Stop(ctx context.Context, root string, p Payload, w, errw io.Writer) int {
 		msg := render.GateVerdict(r) + " - the agent stopped with this failure"
 		writeSystemMessage(w, msg)
 		fmt.Fprintln(errw, msg)
-		saveState(root, stopState{Relayed: ff}) // not green, the failure stays remembered
+		saveState(root, stopState{Relayed: ff}) // the failure stays remembered
 		return 0
 	}
 	writeStopBlock(w, render.Gate(r))

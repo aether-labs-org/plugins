@@ -526,3 +526,25 @@ func TestConfigRemovedWithTheScript(t *testing.T) {
 		t.Fatalf("a script that loses its config: by disappearing: %s", whats(v))
 	}
 }
+
+// adr_dir is a path as people write it: "./docs/adr", "docs//adr/" and "docs/adr/." all name the directory git reports.
+func TestADRDirIsNormalised(t *testing.T) {
+	for _, dir := range []string{"./docs/adr", "docs//adr/", "docs/adr/.", "./docs/adr/"} {
+		t.Run(dir, func(t *testing.T) {
+			d, _ := harness(t)
+			sub(t, d, ".agents/bmax.yml", "version: 1\n", "version: 1\nadr_dir: "+dir+"\n")
+			git(t, d, "add", "-A")
+			git(t, d, "commit", "-q", "-m", "adr_dir")
+			base := git(t, d, "rev-parse", "HEAD")
+			sub(t, d, "docs/adr/0001-lint.md", "We lint.", "We do not lint.")
+			v, _ := check(t, d, base)
+			if !strings.Contains(whats(v), "accepted ADR edited") {
+				t.Fatalf("adr_dir %q: an edited accepted ADR was not reported:\n%s", dir, whats(v))
+			}
+			os.Remove(filepath.Join(d, "docs/adr/0002-fs.md"))
+			if v, _ := check(t, d, base); !strings.Contains(whats(v), "accepted ADR deleted") {
+				t.Fatalf("adr_dir %q: a deleted accepted ADR was not reported:\n%s", dir, whats(v))
+			}
+		})
+	}
+}
