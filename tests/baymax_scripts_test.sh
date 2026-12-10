@@ -146,7 +146,9 @@ before="$(snapshot "$r")"
 out="$(M tree 2)"
 printf '%s\n' "$out" | grep -qE "^[0-9]+${TAB}src/main"; check "measure tree 2: count<TAB>dir" $?
 out="$(M imports java com.acme)"
-has_line "$out" "domain${TAB}adapter${TAB}1" && has_line "$out" "adapter${TAB}domain${TAB}1"; check "measure imports java: the matrix between packages" $?
+has_line "$out" "domain${TAB}adapter${TAB}1" && has_line "$out" "adapter${TAB}domain${TAB}1"; rc=$?; check "measure imports java: the matrix between packages" $rc
+# failed once in ~420 runs (2026-12-10, pre-push) and never since: show what it saw, to find the cause next time
+[ "$rc" -eq 0 ] || { printf 'measure imports java printed:\n%s\ngit ls-files:\n' "$out"; (cd "$r" && git ls-files); }
 out="$(M imports python app)"
 has_line "$out" "domain${TAB}infra${TAB}1" && has_line "$out" "infra${TAB}domain${TAB}1"; check "measure imports python: the matrix between packages" $?
 out="$(M imports ts web/src)"
