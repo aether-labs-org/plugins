@@ -42,7 +42,8 @@ Do not run `make check` after every edit: it belongs to the slow gate.
 
 ## Before you finish
 
-1. Run `sh .agents/bin/bmax gate fast`; read every failure and fix it. Run the slow gate before a push.
+1. Run `sh .agents/bin/bmax gate fast`; read every failure and fix it. Before a push, commit first, then run
+   `sh .agents/bin/bmax gate slow`, then push: the pre-push hook reuses that run (the reuse key includes HEAD).
 2. Ask the human whether to run the independent review (`docs/review.md`).
 3. Close the plan: delete `.agents/plans/<slug>.md` and add one line to `.agents/progress.md`:
    `- YYYY-MM-DD <slug>: done|partial|abandoned — <one line>`.
