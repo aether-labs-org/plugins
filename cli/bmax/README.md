@@ -85,9 +85,10 @@ Releases are tags `cli/bmax/vX.Y.Z` (pre-releases `-rc.N`) pushed by the owner;
 ## Result reuse
 
 A gate does not run a script again on the exact same state. A script's **key** is the sha256 of the bmax version, the OS and
-architecture, HEAD, a digest of the index (`git ls-files -s`), the work tree (the diff against HEAD plus the content hash of
-every untracked file, and of every file flagged skip-worktree or assume-unchanged; before the first commit also the diff of the
-index against the work tree), the base commit of the gate's `changes` (a ref in `BMAX_GUARD_BASE` counts as the commit it
+architecture, HEAD, a digest of the index (`git ls-files -s -v`), the work tree (every record of one `git status --porcelain=v2`
+with its full object names, plus the content hash of every path whose work-tree copy git does not name: unstaged and untracked
+files, conflicted paths, and every file flagged skip-worktree or assume-unchanged; a symlink counts by its target text), the
+base commit of the gate's `changes` (a ref in `BMAX_GUARD_BASE` counts as the commit it
 resolves to), the resolved script configuration, the files the script
 receives, and the path, size and mtime of every `requires:` binary as `PATH` resolves it. A PASS is recorded in
 `.agents/run/reuse.json` (and the key in the run's `meta.json`); any gate, from the Stop hook, the git hooks or `bmax gate`,
@@ -110,7 +111,8 @@ the key.
   to ten of the changed paths: `warning: the gate changed the tree: <paths> - add build outputs to .gitignore, or make the
   script not write`.
 - The Stop hook skips when every script of the `fast` gate would be reused, so a gate the agent ran just before stopping is
-  not run a second time. A `pre-push` after `bmax gate slow` also reuses each script that can be reused; the gate itself
+  not run a second time. It answers that under the gate lock and, when the gate must run, runs it on the same state before
+  releasing the lock: a Stop that comes while another gate runs waits for it (up to 30 s). A `pre-push` after `bmax gate slow` also reuses each script that can be reused; the gate itself
   still runs (a gate run is created, and `merge-check` and `branch-name`, which are never reused, execute again).
 - Evidence pruning keeps the run behind the newest stored PASS of each script and gate. `.agents/run/reuse.json` is among the
   protected files: a forged entry would also need a run directory with a matching `meta.json`.
