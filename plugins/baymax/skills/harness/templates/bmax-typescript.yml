@@ -27,12 +27,19 @@ scripts:
     retries: 1
     guidance: Read the failing assertion. Do not change the expectation to the new value without an ADR.
   secrets:
-    run: gitleaks detect --no-git --no-banner --redact --report-format sarif --report-path {report}
+    run: gitleaks git --pre-commit --no-banner --redact --report-format sarif --report-path {report}
     format: sarif
     reports: "{report}"
     class: security
     requires: [gitleaks]
-    config: [.gitleaks.toml]   # gitleaks has no .gitignore option: this file allow-lists the ignored directories (gitleaks.toml.tmpl)
+    config: [.gitleaks.toml]   # extra rules and real exceptions only: the git modes read what git tracks or stages, never ignored files
+  secrets-staged:
+    run: gitleaks git --staged --no-banner --redact --report-format sarif --report-path {report}
+    format: sarif
+    reports: "{report}"
+    class: security
+    requires: [gitleaks]
+    config: [.gitleaks.toml]
   memory: { builtin: memory, class: correctness }
   merge-check: { builtin: merge-check }
   commit-message:
@@ -40,5 +47,5 @@ scripts:
     with: { pattern: '^(feat|fix|docs|refactor|test|chore|perf|build|ci)(\(.+\))?!?: .+' }
 gates:
   fast: { scripts: [guard, secrets, typecheck, lint], changes: worktree, ceiling: 30s }
-  commit: { scripts: [guard, secrets, memory, lint], changes: staged, ceiling: 30s }
+  commit: { scripts: [guard, secrets-staged, memory, lint], changes: staged, ceiling: 30s }
   slow: { scripts: [guard, test, merge-check], changes: branch, ceiling: 10m }

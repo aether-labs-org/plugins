@@ -1,5 +1,8 @@
 # bmax.yml for the JVM (Gradle; for Maven see stack-jvm.md). Replace what does not fit, then run `sh .agents/bin/bmax validate`.
-# Gradle skips up-to-date tasks, so the report would be older than the run: clean the task first (cleanTest, cleanCheckstyleMain).
+# bmax refuses a report older than the run, and Gradle skips up-to-date tasks, so the report would be stale: the tasks are
+# cleaned first (cleanTest, cleanCheckstyleMain) and --build-cache restores their outputs when the inputs did not change
+# (the restored report has a fresh mtime). An unchanged module costs about a second. The build cache trusts the declared
+# inputs of each task: tests must declare the files they read (see stack-jvm.md).
 version: 1
 guides: [AGENTS.md, CLAUDE.md, docs/review.md]
 githooks: { mode: native, pre-commit: commit, pre-push: slow, commit-msg: commit-message }
@@ -12,7 +15,7 @@ scripts:
     class: correctness
     requires: [java]
   lint:
-    run: ./gradlew cleanCheckstyleMain checkstyleMain --continue -q --console=plain
+    run: ./gradlew cleanCheckstyleMain checkstyleMain --build-cache --continue -q --console=plain
     pass_files: false
     format: checkstyle
     reports: "build/reports/checkstyle/main.xml"
@@ -22,22 +25,29 @@ scripts:
     requires: [java]
     # baseline: .agents/baselines/lint.tsv   # add when the repository already has findings (bmax measure lint)
   test:
-    run: ./gradlew cleanTest test --console=plain
+    run: ./gradlew cleanTest test --build-cache --console=plain
     pass_files: false
     format: junit
     reports: "build/test-results/test/*.xml"
     class: correctness
     timeout: 15m
-    retries: 1
+    retries: 0   # a deterministic failure must not run the whole suite twice; for flaky tests use the org.gradle.test-retry plugin
     requires: [java]
     guidance: Read the failing assertion. Do not change the expectation to the new value without an ADR.
   secrets:
-    run: gitleaks detect --no-git --no-banner --redact --report-format sarif --report-path {report}
+    run: gitleaks git --pre-commit --no-banner --redact --report-format sarif --report-path {report}
     format: sarif
     reports: "{report}"
     class: security
     requires: [gitleaks]
-    config: [.gitleaks.toml]   # gitleaks has no .gitignore option: this file allow-lists the ignored directories (gitleaks.toml.tmpl)
+    config: [.gitleaks.toml]   # extra rules and real exceptions only: the git modes read what git tracks or stages, never ignored files
+  secrets-staged:
+    run: gitleaks git --staged --no-banner --redact --report-format sarif --report-path {report}
+    format: sarif
+    reports: "{report}"
+    class: security
+    requires: [gitleaks]
+    config: [.gitleaks.toml]
   memory: { builtin: memory, class: correctness }
   merge-check: { builtin: merge-check }
   commit-message:
@@ -45,5 +55,5 @@ scripts:
     with: { pattern: '^(feat|fix|docs|refactor|test|chore|perf|build|ci)(\(.+\))?!?: .+' }
 gates:
   fast: { scripts: [guard, secrets, compile, lint], changes: worktree, ceiling: 60s }
-  commit: { scripts: [guard, secrets, memory, lint], changes: staged, ceiling: 60s }
+  commit: { scripts: [guard, secrets-staged, memory, lint], changes: staged, ceiling: 60s }
   slow: { scripts: [guard, test, merge-check], changes: branch, ceiling: 15m }

@@ -69,26 +69,49 @@ grep '^#   ' "$T/gitignore.txt" | sed 's/^#   //' > "$gi/.gitignore"
 (cd "$gi" && ! git check-ignore -q --no-index .claude/settings.json && ! git check-ignore -q --no-index .claude/agents/baymax-reviewer.md); check "gitignore.txt narrow rule: settings.json and the reviewer agent are versioned" $?
 (cd "$gi" && git check-ignore -q --no-index .claude/skills/x/SKILL.md && git check-ignore -q --no-index .claude/worktrees/w/f && git check-ignore -q --no-index .claude/settings.local.json); check "gitignore.txt narrow rule: skills, worktrees and local settings stay ignored" $?
 
-# gitleaks.toml.tmpl: gitleaks has no option to honour .gitignore, so ignored directories are allow-listed (round 3)
+# gitleaks.toml.tmpl: the secrets scripts run gitleaks in its git modes, which read only what git tracks or stages, so the
+# file holds real exceptions only (no allowlist of ignored directories)
 [ -s "$T/gitleaks.toml.tmpl" ]; check "template gitleaks.toml.tmpl exists" $?
 python3 -I -c '
 import sys, tomllib
 d = tomllib.load(open(sys.argv[1], "rb"))
 assert d["extend"]["useDefault"] is True, "without useDefault the default rules are lost and nothing is ever found"
-al = d["allowlists"]
-assert isinstance(al, list) and al and al[0]["paths"], "an [[allowlists]] table with paths"
-' "$T/gitleaks.toml.tmpl"; check "gitleaks.toml.tmpl: valid TOML, extends the default rules, [[allowlists]] with paths" $?
+assert "allowlists" not in d and "allowlist" not in d, "no active allowlist: git-ignored files are never read in the git modes"
+' "$T/gitleaks.toml.tmpl"; check "gitleaks.toml.tmpl: valid TOML, extends the default rules, no active allowlist" $?
+! grep -q 'ignored-dir' "$T/gitleaks.toml.tmpl"; check "gitleaks.toml.tmpl: no ignored-dir placeholder" $?
 for st in typescript python jvm; do
   python3 -I -c '
 import sys, re
 t = open(sys.argv[1]).read()
-m = re.search(r"^  secrets:\n((?:    .*\n)+)", t, re.M)
-assert m and "config: [.gitleaks.toml]" in m.group(1), "the secrets script declares config: [.gitleaks.toml]"
-' "$T/bmax-$st.yml"; check "bmax-$st.yml: the secrets script declares config: [.gitleaks.toml]" $?
+def script(name):
+    m = re.search(r"^  " + re.escape(name) + r":\n((?:    .*\n)+)", t, re.M)
+    assert m, "script " + name
+    return m.group(1)
+for name, mode in (("secrets", "git --pre-commit"), ("secrets-staged", "git --staged")):
+    body = script(name)
+    assert "config: [.gitleaks.toml]" in body, name + " declares config: [.gitleaks.toml]"
+    assert "run: gitleaks " + mode + " " in body, name + " runs gitleaks " + mode
+    assert "detect" not in body and "--no-git" not in body, name + " does not read the disk"
+    assert "class: security" in body and "format: sarif" in body and "requires: [gitleaks]" in body, name
+gates = dict(re.findall(r"^  (fast|commit): \{ scripts: \[([^\]]*)\]", t, re.M))
+assert "secrets" in [x.strip() for x in gates["fast"].split(",")], "the fast gate runs secrets"
+assert "secrets-staged" in [x.strip() for x in gates["commit"].split(",")], "the commit gate runs secrets-staged"
+' "$T/bmax-$st.yml"; check "bmax-$st.yml: secrets (git --pre-commit, fast gate) and secrets-staged (git --staged, commit gate) declare config: [.gitleaks.toml]" $?
 done
+python3 -I -c '
+import sys, re
+t = open(sys.argv[1]).read()
+def body(name):
+    m = re.search(r"^  " + name + r":\n((?:    .*\n)+)", t, re.M)
+    return m.group(1)
+assert "./gradlew cleanTest test --build-cache --console=plain" in body("test"), "test uses the build cache"
+assert re.search(r"^    retries: 0\b", body("test"), re.M), "a deterministic failure must not rerun the suite"
+assert "cleanCheckstyleMain checkstyleMain --build-cache --continue" in body("lint"), "lint uses the build cache"
+' "$T/bmax-jvm.yml"; check "bmax-jvm.yml: cleanTest and cleanCheckstyleMain with --build-cache, retries 0 on test" $?
 grep -q 'gitleaks.toml' "$T/adr-0001.md"; check "adr-0001.md has a line for the secrets allowlist" $?
 GL="$(command -v gitleaks || true)"; [ -z "$GL" ] && [ -x "$HOME/.local/bin/gitleaks" ] && GL="$HOME/.local/bin/gitleaks"
 if [ -n "$GL" ]; then
+  # the pitfall of the disk mode: detect --no-git reads git-ignored files too
   g="$W/gl"; mkdir -p "$g/build" "$g/.claude/worktrees/w" "$g/src"
   fake='const k = "AKIAIOSFODNN7EXAMPLQ";' # gitleaks:allow (fake key: this test checks that gitleaks finds it)
   printf '%s\n' "$fake" > "$g/build/a.js"; printf '%s\n' "$fake" > "$g/.claude/worktrees/w/b.js"; printf '%s\n' "$fake" > "$g/src/c.js"
@@ -96,13 +119,28 @@ if [ -n "$GL" ]; then
   (cd "$g" && git init -q .)
   files() { python3 -I -c 'import json,sys; print(" ".join(sorted({x["File"] for x in json.load(open(sys.argv[1]))})))' "$1"; }
   (cd "$g" && "$GL" detect --no-git --no-banner --redact --report-format json --report-path "$W/gl0.json" >/dev/null 2>&1)
-  [ "$(files "$W/gl0.json")" = ".claude/worktrees/w/b.js build/a.js src/c.js" ]; check "gitleaks ($("$GL" version)) without the config reports the secret in ignored directories too (the pitfall)" $?
-  # one allowlist entry per ignored directory: the line of the template that holds <ignored-dir> is repeated for each
-  DIRS='build|\.claude/worktrees' awk '/<ignored-dir>/ { n = split(ENVIRON["DIRS"], d, "|"); for (i = 1; i <= n; i++) { l = $0; sub(/<ignored-dir>/, d[i], l); print l }; next } { print }' "$T/gitleaks.toml.tmpl" > "$g/.gitleaks.toml"
-  (cd "$g" && "$GL" detect --no-git --no-banner --redact --report-format json --report-path "$W/gl1.json" >/dev/null 2>&1)
-  [ "$(files "$W/gl1.json")" = "src/c.js" ]; check "gitleaks: with .gitleaks.toml from the template, the secret in ignored directories is not reported and the one in a tracked file is" $?
+  [ "$(files "$W/gl0.json")" = ".claude/worktrees/w/b.js build/a.js src/c.js" ]; check "gitleaks ($("$GL" version)) detect --no-git reports the secret in ignored directories too (the pitfall the git modes avoid)" $?
+
+  # the git modes the templates use, with the template's .gitleaks.toml: ignored files are never read, staged content is
+  g2="$W/gl2"; mkdir -p "$g2"
+  (cd "$g2" && git init -q . && git config user.email t@t && git config user.name t && cp "$T/gitleaks.toml.tmpl" .gitleaks.toml \
+    && printf '.env\nbuild/\n' > .gitignore && printf 'x\n' > a.txt && git add -A && git commit -q -m seed)
+  tok="$(python3 -I -c 'import secrets, string; print("".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(40)))')"
+  mkdir -p "$g2/build"
+  printf 'aws_secret_access_key = "%s"\n' "$tok" > "$g2/.env"; cp "$g2/.env" "$g2/build/leak.txt"
+  (cd "$g2" && "$GL" git --pre-commit --no-banner --redact --report-format sarif --report-path "$W/gl-pre.sarif" >/dev/null 2>&1); rc=$?
+  [ "$rc" -eq 0 ] && [ -s "$W/gl-pre.sarif" ]; check "gitleaks git --pre-commit: a token in a git-ignored .env does not fail, and the SARIF report is still written" $?
+  (cd "$g2" && "$GL" git --staged --no-banner --redact --report-format sarif --report-path "$W/gl-st0.sarif" >/dev/null 2>&1); rc=$?
+  [ "$rc" -eq 0 ] && [ -s "$W/gl-st0.sarif" ]; check "gitleaks git --staged: nothing staged is a pass with a SARIF report" $?
+  printf 'aws_secret_access_key = "%s"\n' "$tok" > "$g2/src.txt"; (cd "$g2" && git add src.txt)
+  (cd "$g2" && "$GL" git --staged --no-banner --redact --report-format sarif --report-path "$W/gl-st1.sarif" >/dev/null 2>&1); rc=$?
+  n="$(python3 -I -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["runs"][0]["results"]))' "$W/gl-st1.sarif")"
+  [ "$rc" -eq 1 ] && [ "$n" -ge 1 ]; check "gitleaks git --staged: the same token staged in a tracked file fails (exit 1, a SARIF result)" $?
+  (cd "$g2" && git commit -q -m src && printf 'aws_secret_access_key = "%s"\n' "$tok" > a.txt)
+  (cd "$g2" && "$GL" git --pre-commit --no-banner --redact --report-format sarif --report-path "$W/gl-pre1.sarif" >/dev/null 2>&1); rc=$?
+  [ "$rc" -eq 1 ]; check "gitleaks git --pre-commit: the token in an unstaged edit of a tracked file fails (exit 1)" $?
 else
-  [ -n "${CI:-}" ] && fail "templates: gitleaks is required in CI" || echo "  skip gitleaks allowlist fixture: gitleaks not installed"
+  [ -n "${CI:-}" ] && fail "templates: gitleaks is required in CI" || echo "  skip gitleaks git-mode fixture: gitleaks not installed"
 fi
 
 # ------------------------------------------------------------------ the built bmax validates and checks each stack

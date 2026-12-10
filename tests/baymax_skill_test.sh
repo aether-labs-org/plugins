@@ -100,8 +100,8 @@ grep -qi 'never chmod' "$SK" && grep -qF 'sh .agents/bin/bmax setup' "$SK" && gr
 grep -qi 'never chmod' "$REF/rounds.md" && grep -qi 'core.hooksPath' "$REF/rounds.md"; check "rounds.md: git hooks are not chmod'ed; bmax setup makes them executable and sets core.hooksPath" $?
 # .gitignore: a broad rule is replaced by the three-line form, never by narrower lines that expose paths
 grep -qF '.claude/*' "$REF/rounds.md" && grep -qF '!.claude/settings.json' "$REF/rounds.md" && grep -qF '!.claude/agents/' "$REF/rounds.md" && grep -qi 'list every path' "$REF/rounds.md"; check "rounds.md: the .claude/* + !settings.json + !agents/ form, and every newly visible path is listed and asked about" $?
-grep -q 'ignored' "$REF/discovery.md" && grep -q 'ignored-dir' "$REF/discovery.md"; check "discovery.md explains the ignored and ignored-dir lines" $?
-grep -qF '.gitleaks.toml' "$REF/rounds.md" && grep -qF 'gitleaks.toml.tmpl' "$REF/rounds.md" && grep -q 'ignored-dir' "$REF/rounds.md"; check "rounds.md: the proposal includes .gitleaks.toml (one allowlist entry per ignored-dir) when secrets is chosen" $?
+grep -q 'ignored' "$REF/discovery.md" && ! grep -q 'ignored-dir' "$REF/discovery.md"; check "discovery.md explains the ignored lines (and no longer the ignored-dir ones)" $?
+grep -qF '.gitleaks.toml' "$REF/rounds.md" && grep -qF 'gitleaks.toml.tmpl' "$REF/rounds.md" && ! grep -q 'ignored-dir' "$REF/rounds.md"; check "rounds.md: the proposal includes .gitleaks.toml (real exceptions only, no entry per ignored directory)" $?
 if command -v claude >/dev/null 2>&1; then
   claude plugin validate "$P" --strict >/dev/null 2>&1; check "claude plugin validate ./plugins/baymax --strict passes" $?
 else

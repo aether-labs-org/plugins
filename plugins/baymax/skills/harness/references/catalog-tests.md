@@ -11,7 +11,7 @@ Each topic is a section with the same six labels: **Questions** (what to ask), *
 **Default**: The project's runner, writing a JUnit report, in the slow gate. Prefer the runner's own affected-file selection (`vitest --changed`, `pytest --testmon`) for the fast gate when it exists.
 **Why**: The test pyramid puts most checks at the cheap bottom (https://martinfowler.com/articles/practical-test-pyramid.html). A runner with a JUnit report gives bmax named failures instead of a log to grep.
 **Class and gate**: correctness; slow gate (and fast when the runner can select affected tests); format junit
-**Opinion**: Whether unit tests belong in the fast gate depends on the suite time; the ceiling of the fast gate decides.
+**Opinion**: Whether unit tests belong in the fast gate depends on the suite time; the ceiling of the fast gate decides. Set `retries: 0` unless the suite is known to be flaky: a retry reruns the whole suite on a deterministic failure too, and a tool-level retry of the failing test (the JVM profile names them) is cheaper. A PASS is reused on an identical state (see [gates](gates.md)); that is right for unit tests that read only tracked files.
 
 ## integration
 
@@ -20,7 +20,7 @@ Each topic is a section with the same six labels: **Questions** (what to ask), *
 **Default**: Run them in the slow gate through the same runner, selected by marker or source set, writing a JUnit report.
 **Why**: Integration tests catch what unit tests cannot (wiring, serialisation, queries) and are slower, so they sit in the slow gate (https://martinfowler.com/articles/practical-test-pyramid.html).
 **Class and gate**: correctness; slow gate; format junit
-**Opinion**: Where the line between unit and integration falls is the team's.
+**Opinion**: Where the line between unit and integration falls is the team's. Give the integration script `reuse: false`: its inputs (a database, a container image, the network) are outside git, so a stored PASS says nothing about the next run.
 
 ## e2e
 
@@ -29,7 +29,7 @@ Each topic is a section with the same six labels: **Questions** (what to ask), *
 **Default**: Opt-in. One or two critical flows, run in the slow gate. Never in the fast gate.
 **Why**: End-to-end tests are the slowest and flakiest layer; a few critical paths give most of the value (https://martinfowler.com/articles/practical-test-pyramid.html).
 **Class and gate**: correctness; slow gate; format junit
-**Opinion**: Whether to have them at all; they are proposed, never imposed.
+**Opinion**: Whether to have them at all; they are proposed, never imposed. Give the script `reuse: false` (a browser, a running system and the network are inputs git does not see).
 
 ## contract
 

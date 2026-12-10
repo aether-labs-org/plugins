@@ -50,10 +50,11 @@ Each write is a separate Write/Edit that the human confirms:
 3. native tool configs the scripts need (the architecture tool configuration, the linter configuration), from
    `templates/architecture/` (`dependency-cruiser-<style>.cjs`, `import-linter-<style>.toml`, `archunit-<style>.java` for the styles
    `hexagonal`, `layered`, `clean`, `modular`), each placeholder replaced with the real path or package, and named in the owning
-   script's `config:` so a later change is a loosening; with the secrets script also `.gitleaks.toml` from
-   `templates/gitleaks.toml.tmpl`: gitleaks scans git-ignored files too and cannot read `.gitignore`, so write one allowlist entry
-   per `ignored-dir` line of `discover.sh` (escape dots; skip any directory that holds tracked files) and keep
-   `[extend] useDefault = true`, without which the scan finds nothing; record the allowlist in the install ADR;
+   script's `config:` so a later change is a loosening; with the secrets scripts also `.gitleaks.toml` from
+   `templates/gitleaks.toml.tmpl`: keep `[extend] useDefault = true`, without which the scan finds nothing, and add an
+   `[[allowlists]]` entry only for a real exception (a documented example key, a test fixture), each with its reason; the git modes
+   the scripts use read only what git tracks or stages, so git-ignored directories need no entry; record the exceptions in the
+   install ADR;
 4. baselines, from the output of `bmax measure <script>` (a baseline is a ratchet: only heuristic scripts take one);
 5. guides: `AGENTS.md` (`templates/AGENTS.md.tmpl`), `CLAUDE.md` (`templates/CLAUDE.md.tmpl`, exactly `@AGENTS.md`), topic files, nested
    `AGENTS.md` where a rule applies to one directory (`templates/nested-AGENTS.md`), every one listed in `guides:`;
