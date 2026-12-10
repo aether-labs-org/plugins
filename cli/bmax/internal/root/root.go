@@ -10,6 +10,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/aether-labs-org/plugins/cli/bmax/internal/trace"
 )
 
 var (
@@ -35,6 +37,7 @@ func Toplevel(start string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	defer trace.Span("git rev-parse")()
 	cmd := exec.Command("git", "rev-parse", "--show-toplevel")
 	cmd.Dir = abs
 	var out bytes.Buffer

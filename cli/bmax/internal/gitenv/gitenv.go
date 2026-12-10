@@ -12,6 +12,8 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+
+	"github.com/aether-labs-org/plugins/cli/bmax/internal/trace"
 )
 
 // fallback is the output of `git rev-parse --local-env-vars` of git 2.53, used when git cannot be run and to
@@ -37,7 +39,10 @@ func Names() []string {
 				names = append(names, n)
 			}
 		}
-		if out, err := exec.Command("git", "rev-parse", "--local-env-vars").Output(); err == nil {
+		endSpan := trace.Span("git rev-parse")
+		out, err := exec.Command("git", "rev-parse", "--local-env-vars").Output()
+		endSpan()
+		if err == nil {
 			for _, n := range strings.Fields(string(out)) {
 				add(n)
 			}

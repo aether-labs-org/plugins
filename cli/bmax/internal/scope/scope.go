@@ -9,6 +9,8 @@ import (
 	"os/exec"
 	"sort"
 	"strings"
+
+	"github.com/aether-labs-org/plugins/cli/bmax/internal/trace"
 )
 
 // Base is what a gate compares the work tree with.
@@ -22,6 +24,7 @@ const (
 )
 
 func git(root string, args ...string) ([]byte, error) {
+	defer trace.Span("git " + args[0])()
 	cmd := exec.Command("git", args...)
 	cmd.Dir = root
 	var out, errb bytes.Buffer
@@ -129,27 +132,43 @@ func Changed(root string, b Base) ([]string, error) {
 // returned as it is (the guard then reports that it is not a commit).
 func BranchBase(root string) (string, error) {
 	if v := os.Getenv("BMAX_GUARD_BASE"); v != "" {
-		if out, err := git(root, "rev-parse", "--verify", "--quiet", v+"^{commit}"); err == nil {
-			if s := strings.TrimSpace(string(out)); s != "" {
-				return s, nil
-			}
-		}
-		return v, nil
+		return guardBase(root, v), nil
 	}
-	if !hasHead(root) {
+	out, err := git(root, "rev-parse", "-q", "--verify", "HEAD^{commit}")
+	if err != nil {
+		return "", nil // unborn HEAD
+	}
+	return BranchBaseAt(root, strings.TrimSpace(string(out)))
+}
+
+func guardBase(root, v string) string {
+	if out, err := git(root, "rev-parse", "--verify", "--quiet", v+"^{commit}"); err == nil {
+		if s := strings.TrimSpace(string(out)); s != "" {
+			return s
+		}
+	}
+	return v
+}
+
+// BranchBaseAt is BranchBase when the caller already knows HEAD (the commit id, "" when unborn): it spares the
+// processes that only find HEAD again.
+func BranchBaseAt(root, head string) (string, error) {
+	if v := os.Getenv("BMAX_GUARD_BASE"); v != "" {
+		return guardBase(root, v), nil
+	}
+	if head == "" {
 		return "", nil
 	}
-	if out, err := git(root, "merge-base", "HEAD", "refs/remotes/origin/HEAD"); err == nil {
+	if out, err := git(root, "merge-base", head, "refs/remotes/origin/HEAD"); err == nil {
 		if s := strings.TrimSpace(string(out)); s != "" {
 			return s, nil
 		}
 	}
-	out, err := git(root, "rev-parse", "HEAD")
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(string(out)), nil
+	return head, nil
 }
+
+// Clean keeps the paths that exist in the work tree, sorted and without duplicates: what Changed returns.
+func Clean(root string, files []string) []string { return normalize(existing(root, files)) }
 
 // Tracked lists every tracked file (git ls-files).
 func Tracked(root string) ([]string, error) {
@@ -176,6 +195,7 @@ func Git(root string, args ...string) ([]byte, error) { return git(root, args...
 // GitAllowFail runs git and returns its stdout even when it exits non-zero
 // (git merge-tree exits 1 on conflicts and still prints them).
 func GitAllowFail(root string, args ...string) []byte {
+	defer trace.Span("git " + args[0])()
 	cmd := exec.Command("git", args...)
 	cmd.Dir = root
 	var out bytes.Buffer

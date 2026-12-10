@@ -2,7 +2,9 @@ package hook
 
 import (
 	"context"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -142,5 +144,32 @@ func TestStopDoesNotSkipAfterFreshFailure(t *testing.T) {
 	runStop(t, d, false)
 	if after := runDirs(t, d); after == before {
 		t.Fatal("the Stop hook skipped the gate on the strength of a PASS the failure had made stale")
+	}
+}
+
+// A Stop that has to run the fast gate reads the work tree once: the state its reuse check read is the state the
+// gate runs on. Captures and fingerprints are the statuses with --branch: the capture and the final fingerprint.
+func TestStopRunsTheGateOnTheStateItChecked(t *testing.T) {
+	d, _ := project(t)
+	write(t, d, "src/other.go", "package main\n")
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git not found")
+	}
+	dir := t.TempDir()
+	log := filepath.Join(dir, "calls")
+	shim := fmt.Sprintf("#!/bin/sh\ncase \" $* \" in *\" status \"*\" --branch \"*) echo x >> %q ;; esac\nexec %q \"$@\"\n", log, real)
+	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(shim), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	before := runDirs(t, d)
+	runStop(t, d, false)
+	if runDirs(t, d) <= before {
+		t.Fatal("the hook did not run the gate after an edit")
+	}
+	b, _ := os.ReadFile(log)
+	if n := strings.Count(string(b), "x\n"); n != 2 {
+		t.Fatalf("%d captures or fingerprints in one Stop; want 2 (the capture, the final fingerprint)", n)
 	}
 }

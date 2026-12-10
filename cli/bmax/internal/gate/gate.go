@@ -11,6 +11,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/aether-labs-org/plugins/cli/bmax/internal/config"
 	"github.com/aether-labs-org/plugins/cli/bmax/internal/evidence"
 	"github.com/aether-labs-org/plugins/cli/bmax/internal/reduce"
 	"github.com/aether-labs-org/plugins/cli/bmax/internal/result"
@@ -88,14 +89,50 @@ func Run(ctx context.Context, e script.Exec, name string) (Result, error) {
 	if !ok {
 		return Result{}, fmt.Errorf("unknown gate %q", name)
 	}
-	endLock := trace.Span("gate.lock")
-	release, err := Acquire(e.Root, LockWait)
-	endLock()
+	release, err := lock(e.Root)
 	if err != nil {
 		return Result{}, err
 	}
 	defer release()
+	return run(ctx, e, name, g, nil)
+}
 
+// RunUnlessReusable is the Stop hook's step: under one hold of the gate lock it reads the git state, and runs gate
+// name on that state unless every script of it would be reused (Reusable); then skipped is true and nothing ran.
+// Holding the lock from the read to the end of the run keeps another gate from changing the tree in between, and
+// the work tree is read once.
+func RunUnlessReusable(ctx context.Context, e script.Exec, name string) (skipped bool, r Result, err error) {
+	g, ok := e.Cfg.Gates[name]
+	if !ok {
+		return false, Result{}, fmt.Errorf("unknown gate %q", name)
+	}
+	release, err := lock(e.Root)
+	if err != nil {
+		return false, Result{}, err
+	}
+	defer release()
+	var state *tree.State
+	if reuseAllowed(e) {
+		e.Gate, e.Changes = name, scopeBase(g.Changes)
+		if st, err := tree.Capture(e.Root, e.Changes, e.All); err == nil {
+			if reusableOn(e, g, &st) {
+				return true, Result{}, nil
+			}
+			state = &st
+		}
+	}
+	r, err = run(ctx, e, name, g, state)
+	return false, r, err
+}
+
+func lock(root string) (release func(), err error) {
+	defer trace.Span("gate.lock")()
+	return Acquire(root, LockWait)
+}
+
+// run runs gate g under the lock the caller holds, from state when the caller read it under that lock, else from a
+// state it reads itself.
+func run(ctx context.Context, e script.Exec, name string, g config.Gate, state *tree.State) (Result, error) {
 	started := time.Now()
 	ev, err := evidence.Create(e.Root, started)
 	if err != nil {
@@ -114,9 +151,10 @@ func Run(ctx context.Context, e script.Exec, name string) (Result, error) {
 
 	// The git state is read once and handed to every script; outside a git work tree the scripts read it
 	// themselves, as a lone `bmax run` does.
-	var state *tree.State
-	if st, err := tree.Capture(e.Root, e.Changes, e.All); err == nil {
-		state = &st
+	if state == nil {
+		if st, err := tree.Capture(e.Root, e.Changes, e.All); err == nil {
+			state = &st
+		}
 	}
 	e.State = state
 	var start result.Tree
@@ -198,15 +236,21 @@ func storable(ctx context.Context, e script.Exec, out Result, start result.Tree)
 // under BMAX_FRESH=1, with Fresh set, with submodules, or outside a git work tree.
 func Reusable(e script.Exec, name string) bool {
 	g, ok := e.Cfg.Gates[name]
-	if !ok || e.Fresh || os.Getenv("BMAX_FRESH") == "1" || !reuse.Enabled(e.Root) {
+	if !ok || !reuseAllowed(e) {
 		return false
 	}
 	e.Gate, e.Changes = name, scopeBase(g.Changes)
 	st, err := tree.Capture(e.Root, e.Changes, e.All)
-	if err != nil {
-		return false
-	}
-	e.State = &st
+	return err == nil && reusableOn(e, g, &st)
+}
+
+func reuseAllowed(e script.Exec) bool {
+	return !e.Fresh && os.Getenv("BMAX_FRESH") != "1" && reuse.Enabled(e.Root)
+}
+
+// reusableOn reports whether every script of g has a stored PASS for state st or would skip without failing the gate.
+func reusableOn(e script.Exec, g config.Gate, st *tree.State) bool {
+	e.State = st
 	if st.AltIndex {
 		return false // the hook reads another index than the one a stored PASS saw
 	}

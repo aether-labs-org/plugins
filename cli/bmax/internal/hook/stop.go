@@ -84,19 +84,18 @@ func Stop(ctx context.Context, root string, p Payload, w, errw io.Writer) int {
 	}
 	st := loadState(root)
 	ex := script.Exec{Root: root, Cfg: cfg, BmaxVersion: Version}
-	endReusable := trace.Span("stop.reusable")
-	skip := gate.Reusable(ex, "fast")
-	endReusable(fmt.Sprint(skip))
+	endGate := trace.Span("stop.gate")
+	skip, r, err := gate.RunUnlessReusable(ctx, ex, "fast")
+	endGate(fmt.Sprint("reused=", skip))
+	if err != nil {
+		writeSystemMessage(w, "bmax: the fast gate did not run: "+firstLine(err.Error()))
+		return 0
+	}
 	if skip {
 		// green through reuse: the failure the agent was told about is over, a recurrence is a new occurrence
 		if st.Relayed != "" {
 			saveState(root, stopState{})
 		}
-		return 0
-	}
-	r, err := gate.Run(ctx, ex, "fast")
-	if err != nil {
-		writeSystemMessage(w, "bmax: the fast gate did not run: "+firstLine(err.Error()))
 		return 0
 	}
 	if r.Status == result.Pass {
