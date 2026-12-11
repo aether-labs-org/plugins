@@ -39,7 +39,8 @@ recording is not detected by these tests (spec section 17).
 | errorformat | `errorformat/tsc-7.0.2` | tsc 7.0.2 `--noEmit --pretty false` |
 | errorformat | `errorformat/mypy-2.4.1` | mypy 2.4.1 `--show-column-numbers --show-error-codes` |
 | errorformat | `errorformat/pyright-1.1.414` | pyright 1.1.414 text output (the rule sits on the continuation line, so it stays in the message) |
-| errorformat | `errorformat/javac-25` | javac 25 (the source line is joined into the message) |
+| errorformat | `errorformat/javac-25` | javac 25 (the source line is joined into the message; the pattern also takes a Windows drive letter) |
+| errorformat | `errorformat/maven-compiler-3.15.0` | maven-compiler-plugin 3.15.0 through Maven 3.9.16 `-B -q test-compile` (two files with compile errors; every error is printed twice, as recorded) |
 | errorformat | `errorformat/dependency-cruiser-17.4.3` | dependency-cruiser 17.4.3 `--output-type err` (needs TypeScript below 6: with TypeScript 7 it cruised nothing) |
 | errorformat | `errorformat/import-linter-2.15` | import-linter 2.15 `lint-imports` (the "file" is a module name) |
 | errorformat | `errorformat/vulture-2.16` | vulture 2.16 |

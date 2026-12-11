@@ -11,7 +11,7 @@ scripts:
     run: ./gradlew compileJava compileTestJava -q --console=plain
     pass_files: false
     format: errorformat
-    pattern: '^(?P<file>[^:\s][^:]*\.(?:java|kt)):(?P<line>\d+): (?P<severity>error|warning): (?P<message>.*)$'
+    pattern: '^(?P<file>(?:[A-Za-z]:)?[^:\s][^:]*\.(?:java|kt)):(?P<line>\d+): (?P<severity>error|warning): (?P<message>.*)$'
     class: correctness
     requires: [java]
   lint:

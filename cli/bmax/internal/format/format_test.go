@@ -234,3 +234,18 @@ func TestErrorformatBadPattern(t *testing.T) {
 		t.Errorf("ok=%v err=%v", ok, err)
 	}
 }
+
+// The javac and Maven patterns of the catalog take a Windows drive letter in the path.
+func TestJavaPatternsAcceptADriveLetter(t *testing.T) {
+	cases := map[string]string{
+		"javac-25":              "C:\\work\\src\\Bad.java:4: error: incompatible types\n",
+		"maven-compiler-3.15.0": "[ERROR] C:\\work\\src\\Bad.java:[4,17] incompatible types\n",
+	}
+	for name, out := range cases {
+		pattern := cmdLines(t, filepath.Join(fixtureRoot, "errorformat", name+".cmd"))[3]
+		got, ok, err := errorformat(Input{Output: []byte(out), Pattern: pattern})
+		if err != nil || !ok || len(got) != 1 || got[0].File != "C:\\work\\src\\Bad.java" || got[0].Line != 4 {
+			t.Errorf("%s: ok=%v err=%v got=%+v", name, ok, err, got)
+		}
+	}
+}
