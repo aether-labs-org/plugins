@@ -32,6 +32,8 @@ cannot be redeclared).
 - `files: "*.{ts,tsx}"` globs the changed files; matches are appended as arguments (`pass_files: true` by default). No match is a
   `skip` ("no changed files in scope"), never a silent pass. `pass_files: false` runs the command once without file arguments
   (tools that must see the whole project: `tsc`, `mypy`).
+- `files:` selects when a script runs, so a script that is skipped for lack of a match is a check that did not happen. See
+  [Skipping a script by `files:`](#skipping-a-script-by-files) below.
 - `format`: `junit`, `sarif`, `checkstyle`, `eslint-json` or `errorformat` (one regular expression with the named groups `file`,
   `line`, `col`, `rule`, `severity`, `message`; indented lines after a match continue its message). A parser enriches a failure;
   it never turns a non-zero exit into a pass. No format means only the exit code and a generic reduction.
@@ -132,6 +134,24 @@ behind the newest stored PASS of each script, so the evidence of a reused slow g
 
 `staged` narrows the file list only; tools read content from disk. A tool-native "affected" selection (`vitest --changed`, `nx
 affected`) is preferred over a file list when it exists.
+
+## Skipping a script by `files:`
+
+`files:` makes a script run only when a changed path matches its glob. That is the saving (a Maven compile and Checkstyle took 7.3 s
+for a turn that touched only docs, and 25 ms with `files:`) and the risk: a script that is skipped checks nothing.
+
+- **Never filter** `guard` (a builtin that always runs), a `security` script (`secrets`, `secrets-staged`: a skipped one fails the
+  gate), `merge-check`, or the test script of the slow gate. Resources, migrations, configuration and a changed dependency change
+  test results without touching a source file.
+- **Put the build and tool configuration in the glob**, not only the sources: `pom.xml` and `.mvn/**`, `build.gradle*` and
+  `gradle.properties`, `tsconfig*.json`, `package.json`, `pyproject.toml`, and the linter's own configuration file. A change there
+  alters the verdict without touching a source file.
+- **A deletion counts when the script is handed no files** (`pass_files: false`, as for a compile or a type check): deleting a
+  class that another one still uses runs the script, which then fails. A script that receives the files (a per-file linter)
+  does not run after a deletion alone, because it would receive an empty list. This needs a bmax that has the rule (0.6.1 or
+  newer); an older one skips the compile and the gate passes.
+- **Adding or changing `files:` on a script that already exists is a loosening**: the guard reports it as `files narrowed`, so the
+  human confirms it like any other loosening (the ADR names the script and the glob). Narrowing a glob later is the same.
 
 ## Ratchet or strict
 

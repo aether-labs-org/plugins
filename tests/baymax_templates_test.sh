@@ -79,7 +79,7 @@ assert d["extend"]["useDefault"] is True, "without useDefault the default rules 
 assert "allowlists" not in d and "allowlist" not in d, "no active allowlist: git-ignored files are never read in the git modes"
 ' "$T/gitleaks.toml.tmpl"; check "gitleaks.toml.tmpl: valid TOML, extends the default rules, no active allowlist" $?
 ! grep -q 'ignored-dir' "$T/gitleaks.toml.tmpl"; check "gitleaks.toml.tmpl: no ignored-dir placeholder" $?
-for st in typescript python jvm; do
+for st in typescript python jvm maven; do
   python3 -I -c '
 import sys, re
 t = open(sys.argv[1]).read()
@@ -110,6 +110,48 @@ assert "./gradlew cleanTest test --build-cache --console=plain" in body("test"),
 assert re.search(r"^    retries: 0\b", body("test"), re.M), "a deterministic failure must not rerun the suite"
 assert "cleanCheckstyleMain checkstyleMain --build-cache --continue" in body("lint"), "lint uses the build cache"
 ' "$T/bmax-jvm.yml"; check "bmax-jvm.yml: cleanTest and cleanCheckstyleMain with --build-cache, retries 0 on test" $?
+python3 -I -c '
+import sys, re
+t = open(sys.argv[1]).read()
+def body(name):
+    m = re.search(r"^  " + name + r":\n((?:    .*\n)+)", t, re.M)
+    assert m, name
+    return m.group(1)
+def field(name, key):
+    m = re.search(r"^    " + key + r": (.*?)(?:   #.*)?$", body(name), re.M)
+    return m.group(1).strip() if m else None
+compile_, lint, test = body("compile"), body("lint"), body("test")
+assert field("compile", "run") == "./mvnw -B -q test-compile", "compile runs test-compile, quiet"
+assert field("lint", "run") == "./mvnw -B -q checkstyle:check -Dcheckstyle.violationSeverity=warning", "lint fails on warnings: checkstyle:check never fails on them by default"
+assert "checkstyle:checkstyle" not in field("lint", "run"), "the report goal always exits 0"
+assert field("test", "run") == "./mvnw -B test -Dsurefire.rerunFailingTestsCount=1", "test reruns only a failing test"
+assert re.search(r"^    retries: 0\b", test, re.M), "a deterministic failure must not rerun the suite"
+assert field("test", "reports") == "\"target/surefire-reports/TEST-*.xml\""
+assert field("lint", "reports") == "\"target/checkstyle-result.xml\""
+# the Maven pattern: the one of the compile fixture, with a drive letter
+fx = open(sys.argv[2]).read().splitlines()[3]
+m = re.search(r"^    pattern: \x27(.*)\x27$", compile_, re.M)
+assert m and m.group(1) == fx, "compile pattern equals line 4 of the recorded fixture"
+assert "(?:[A-Za-z]:)?" in fx
+# files: only on compile and lint, and on both their glob holds the sources, the pom and .mvn
+for name, b in (("compile", compile_), ("lint", lint)):
+    g = field(name, "files")
+    assert g and "**/*.java" in g and "pom.xml" in g and ".mvn/**" in g, name + " files: sources, pom, .mvn"
+assert "checkstyle" in field("lint", "files"), "lint files: includes the Checkstyle configuration"
+for name in ("test", "secrets", "secrets-staged", "memory", "merge-check", "commit-message"):
+    m = re.search(r"^  " + name + r":(.*\n(?:    .*\n)*)", t, re.M)
+    assert m and not re.search(r"^\s+files:", m.group(1), re.M), name + " has no files:"
+assert "pass_files: false" in compile_ and "pass_files: false" in lint and "pass_files: false" in test
+for name, b in (("compile", compile_), ("lint", lint), ("test", test)):
+    assert ".mvn/maven.config" in b and ".mvn/jvm.config" in b, name + " watches the Maven configuration"
+' "$T/bmax-maven.yml" "$REPO_ROOT/cli/bmax/testdata/formats/errorformat/maven-compiler-3.15.0.cmd"; check "bmax-maven.yml: quiet test-compile, Checkstyle at warning severity, Surefire reruns, the recorded Maven pattern, files: only on compile and lint, config: on the Maven configuration" $?
+python3 -I -c '
+import sys
+a = open(sys.argv[1]).read(); b = open(sys.argv[2]).read()
+assert "bmax-maven.yml" in a.splitlines()[0], "bmax-jvm.yml links the Maven template on its first line"
+assert "bmax-maven.yml" in b[:3000], "stack-jvm.md links the Maven template at the top"
+' "$T/bmax-jvm.yml" "$REPO_ROOT/plugins/baymax/skills/harness/references/stack-jvm.md"; check "bmax-jvm.yml and stack-jvm.md point at bmax-maven.yml" $?
+grep -q 'bmax-maven.yml' "$REPO_ROOT/plugins/baymax/skills/harness/references/rounds.md"; check "rounds.md lists the Maven template" $?
 grep -q 'gitleaks.toml' "$T/adr-0001.md"; check "adr-0001.md has a line for the secrets allowlist" $?
 GL="$(command -v gitleaks || true)"; [ -z "$GL" ] && [ -x "$HOME/.local/bin/gitleaks" ] && GL="$HOME/.local/bin/gitleaks"
 if [ -n "$GL" ]; then
@@ -162,7 +204,7 @@ BMAX="$W/bmax"
 GLC="$(command -v gitleaks || true)"; [ -z "$GLC" ] && [ -x "$HOME/.local/bin/gitleaks" ] && GLC="$HOME/.local/bin/gitleaks"
 if [ -n "$GLC" ]; then
   BMC="${BMAX_BIN:-$BMAX}"
-  for st in typescript python jvm; do
+  for st in typescript python jvm maven; do
     c="$W/commit-$st"; mkdir -p "$c/.agents" "$c/.gitleaksbin"
     ln -s "$GLC" "$c/.gitleaksbin/gitleaks"
     python3 -I - "$T/bmax-$st.yml" "$c/.agents/bmax.yml" <<'PY'
@@ -211,7 +253,7 @@ for name, w in sorted(with_.items()):
 PY
 check "bmax schema config describes every builtin's with:, and references/gates.md has a row naming each builtin and its keys" $?
 
-for stack in typescript python jvm; do
+for stack in typescript python jvm maven; do
   r="$W/$stack"; mkdir -p "$r"; cp -R "$FX/$stack/." "$r/"
   mkdir -p "$r/.agents" "$r/docs" "$r/.claude/agents" "$r/.github/agents"
   cp "$T/bmax-$stack.yml" "$r/.agents/bmax.yml"
