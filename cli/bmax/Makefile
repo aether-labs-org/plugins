@@ -1,4 +1,4 @@
-VERSION ?= 0.6.0-dev
+VERSION ?= 0.6.1-dev
 DIST ?= dist
 PLATFORMS := linux-amd64 linux-arm64 darwin-amd64 darwin-arm64 windows-amd64
 SHA256 := $(shell command -v sha256sum >/dev/null 2>&1 && echo sha256sum || echo "shasum -a 256")

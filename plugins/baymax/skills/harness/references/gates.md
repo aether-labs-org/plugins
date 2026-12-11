@@ -93,8 +93,9 @@ test-presence:
 ## Result reuse
 
 A gate does not run a script a second time on the exact same state. Each script has a **key**: the bmax version, OS and
-architecture, HEAD, a digest of the index, the work tree (the diff against HEAD plus the content of untracked files and of files
-flagged skip-worktree or assume-unchanged), the base of the gate's `changes` (a ref in `BMAX_GUARD_BASE` counts as the commit it
+architecture, HEAD, a digest of the index, the work tree (every record of one `git status`, plus the content of each path
+whose work-tree copy git does not name: unstaged and untracked files, conflicted paths, and files flagged skip-worktree or
+assume-unchanged), the base of the gate's `changes` (a ref in `BMAX_GUARD_BASE` counts as the commit it
 resolves to), the script's configuration, the files it receives, and the path, size and mtime of every `requires:` binary
 (a JDK or gitleaks upgrade invalidates it). A PASS is stored under `.agents/run/reuse.json` and reused by any gate (the Stop
 hook, `bmax gate`, the pre-commit and pre-push hooks) while the key is the same and the entry is younger than **24 hours**; the
