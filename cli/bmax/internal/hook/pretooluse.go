@@ -191,6 +191,29 @@ func declaredSignatures(cfg *config.Config) map[string][]string {
 	return m
 }
 
+// declaredReason tells an agent that called a declared tool directly which script to run instead. When several
+// scripts run the same command (compile, lint and test all run ./mvnw), it names each one with its command, so the
+// agent picks the one that does what it wanted instead of the first in name order.
+func declaredReason(sig string, scripts []string, cfg *config.Config) string {
+	const tail = ", and do not pipe its output (bmax already reduces it). `sh .agents/bin/bmax run -- <command>` runs "
+	if len(scripts) == 1 {
+		return fmt.Sprintf("`%s` is declared as script %q in .agents/bmax.yml. Run `sh .agents/bin/bmax run %s` instead "+
+			"(`sh .agents/bin/bmax run %s -- <args>` adds arguments to its command)"+tail+"an undeclared command the same way.",
+			sig, scripts[0], scripts[0], scripts[0])
+	}
+	named := make([]string, len(scripts))
+	for i, id := range scripts {
+		named[i] = fmt.Sprintf("%q", id)
+		if cfg != nil {
+			named[i] += fmt.Sprintf(" (`%s`)", cfg.Scripts[id].Run)
+		}
+	}
+	list := strings.Join(named[:len(named)-1], ", ") + " and " + named[len(named)-1]
+	return fmt.Sprintf("`%s` is declared as %d scripts in .agents/bmax.yml: %s. Run the one that does what you need with "+
+		"`sh .agents/bin/bmax run <script>` (`sh .agents/bin/bmax run <script> -- <args>` adds arguments to its command)"+
+		tail+"any other command the same way.", sig, len(scripts), list)
+}
+
 // PreToolUse decides whether an agent tool call may go ahead (spec 8.2).
 // rootDir and cfg are the project (cfg nil in setup mode before the repository has
 // a bmax.yml; rootDir "" when the session is in no project): the fail-safe checks
@@ -222,9 +245,11 @@ func bashDecision(rootDir string, rs *repos, p Payload, setup bool) Decision {
 	segs, ok := shell.Split(p.Command)
 	cwd := p.Cwd
 	var sigs map[string][]string
+	var sigCfg *config.Config
 	if ok && !setup {
 		// interception follows the harness of the repository the command runs in
-		sigs = declaredSignatures(rs.configAt(cwd))
+		sigCfg = rs.configAt(cwd)
+		sigs = declaredSignatures(sigCfg)
 	}
 	for _, seg := range segs {
 		if reason, bad := shell.Forbidden(seg); bad {
@@ -243,8 +268,7 @@ func bashDecision(rootDir string, rs *repos, p Payload, setup bool) Decision {
 		}
 		if len(sigs) > 0 && !shell.InfoOnly(seg) {
 			if scripts := sigs[shell.Signature(seg)]; len(scripts) > 0 {
-				return Decision{"deny", fmt.Sprintf("`%s` is declared as script %q in .agents/bmax.yml. Run `sh .agents/bin/bmax run %s` instead, and do not pipe its output (bmax already reduces it). `sh .agents/bin/bmax run -- <command>` runs an undeclared command the same way.",
-					shell.Signature(seg), scripts[0], scripts[0])}
+				return Decision{"deny", declaredReason(shell.Signature(seg), scripts, sigCfg)}
 			}
 		}
 	}
