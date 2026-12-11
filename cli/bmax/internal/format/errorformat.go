@@ -73,6 +73,49 @@ func errorformat(in Input) ([]result.Finding, bool, error) {
 	return out, true, nil
 }
 
+// collapseWindow is how many distinct reports of one position a repeat is compared with: a tool restates a few, and
+// thousands printed at one position stay linear.
+const collapseWindow = 16
+
+// CollapseRepeats drops a finding that repeats an earlier one: the same file, line, column, severity and rule, and
+// a message equal to the other's or extending it after a space. That is a tool restating its errors in a summary
+// (Maven prints every compile error twice, the first time with its symbol: and location: lines). The first position
+// stays, with the longer message. Only a finding with a line and a column can repeat: without a column, two errors on
+// one line read the same (javac through Gradle prints none). Console output only: a structured report lists each
+// finding once.
+func CollapseRepeats(fs []result.Finding) []result.Finding {
+	type key struct {
+		file, sev, rule string
+		line, col       int
+	}
+	seen := map[key][]int{}
+	out := make([]result.Finding, 0, len(fs))
+next:
+	for _, f := range fs {
+		if f.Line > 0 && f.Col > 0 {
+			k := key{f.File, f.Severity, f.Rule, f.Line, f.Col}
+			for _, i := range seen[k] {
+				if extends(out[i].Message, f.Message) || extends(f.Message, out[i].Message) {
+					if len(f.Message) > len(out[i].Message) {
+						out[i].Message = f.Message
+					}
+					continue next
+				}
+			}
+			if len(seen[k]) < collapseWindow {
+				seen[k] = append(seen[k], len(out))
+			}
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+// extends reports whether long is short, or short followed by a space and more.
+func extends(long, short string) bool {
+	return strings.HasPrefix(long, short) && (len(long) == len(short) || long[len(short)] == ' ')
+}
+
 func normalizeSeverity(s string) string {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "warning", "warn", "w":

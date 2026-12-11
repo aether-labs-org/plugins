@@ -2,7 +2,7 @@
 # and the notes on Maven are in references/stack-jvm.md. Replace what does not fit, then run `sh .agents/bin/bmax validate`.
 # Needs a bmax that runs a `files:` script with `pass_files: false` after a file was only deleted (0.6.1 or newer): with an
 # older one, deleting a class that another still uses skips the compile and the gate passes. Maven prints every compile error
-# twice, so a failing compile lists each one twice; the verdict is the exit code.
+# twice; bmax 0.6.2 or newer lists each once (an older one, twice). The verdict is the exit code.
 # `./mvnw` costs about 105 more processes per call than `mvn` under Git Bash on Windows: with `mvn` on the PATH, write `mvn` in
 # the three Maven scripts (see stack-jvm.md for what that costs).
 version: 1
