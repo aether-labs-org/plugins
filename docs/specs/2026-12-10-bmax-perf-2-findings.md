@@ -269,3 +269,39 @@ Static findings on Windows (code read, not run):
    needs the usual release: version, locks, wrappers - protected files, confirmed one by one).
 2. Q2 (documentation, done on this branch: `stack-jvm.md`), then Q3 and Q4.
 3. S5 before S2 and S3: on Windows the per-process cost decides whether they are worth their risk.
+
+## 6. The Baymax plugin on Maven + Spring Boot (follow-up)
+
+The plugin has no runtime code of its own: what a project pays per turn, commit and push is what the harness skill writes
+(hook commands, git hooks, `bmax.yml`). A read-only pass over the skill for a single-module Maven + Spring Boot project
+(bmax 0.6.0, measured in an ephemeral Maven container) found the configuration, not bmax, decided both correctness and
+cost. Fixed on this branch:
+
+| # | Finding | Kind | Fix |
+| --- | --- | --- | --- |
+| F1 | The javac errorformat pattern matches nothing in Maven output (`[ERROR] /abs/File.java:[12,34] msg`): a failed compile had 0 findings, every compile error had the same Stop fingerprint, so a second, different error was not relayed to the agent. The pattern also missed Windows paths. | bug | Maven pattern with a recorded fixture (`errorformat/maven-compiler-3.15.0`); drive letter in the javac pattern |
+| F2 | `checkstyle:check` fails only on severity error; google_checks reports warnings: 30 violations, exit 0, PASS. | bug | `-Dcheckstyle.violationSeverity=warning`; pitfalls in `stack-jvm.md` |
+| F5 | This branch's own "one `mvn` call for compile and Checkstyle" advice could pass a broken build (baseline, or a report from the previous run within the 2 s slack). | bug | allowed only as a correctness script parsed from the console, without `-q`, baseline or `reports:` |
+| F7 | `-Dmaven.test.failure.ignore=true` in `.mvn/maven.config` turned failing tests into a PASS. | bug | `config: [.mvn/maven.config, .mvn/jvm.config]`: the guard reports a change there |
+| F3 | The generated `AGENTS.md` ran the slow gate before the commit; the reuse key includes HEAD, so pre-push ran the suite again. | performance | commit, then `gate slow`, then push (template and this repository's `AGENTS.md`) |
+| F6 | A turn that touched only docs still ran two Maven builds (7.3 s; 25 ms with `files:`). | performance | `files:` on compile and lint of `templates/bmax-maven.yml` |
+| F4 | Every direct `./mvnw` call is denied (the command signature is `mvnw`), and running one test was undocumented. | DX | `bmax run test -- -Dtest=FooTest` and `bmax run -- ./mvnw <goals>` documented |
+| F8 | `./mvnw` 3.3.4 forks about 105 more processes per call than `mvn` (counted on Linux; on Git Bash each is an MSYS fork, a projection). | Windows | note in `stack-jvm.md`; `./mvnw -v` / `mvn -v` rows in `windows-calibrate.sh` |
+| F9 | `discover.sh` emitted no test runner for a Spring Boot pom and nothing about the Maven wrapper; Failsafe, `reuse: false` and the Spring context cache limit were undocumented. | DX/docs | discovery and `stack-jvm.md` |
+
+**Skipping scripts by file type.** A global "only docs changed, skip the gates" rule was considered and rejected: guard and
+secrets must see `.md` and `.yml` files (protected guides, leaked tokens), resources, migrations and configuration change
+test results, and in some repositories the `.md` files are the product. The per-script `files:` glob, visible in `bmax.yml`
+and guarded as a loosening (`files narrowed`), is the mechanism; `references/gates.md` now says what never to filter. Using
+it on a compile exposed a bmax bug, fixed here: the changed-file lists dropped deleted paths, so deleting a class another
+one still used skipped a `files:` compile and the gate passed. A deleted path now counts for a script that receives no files
+(`pass_files: false`), with no extra git process.
+
+Checked end to end on a Spring Boot 3.5.6 project with `templates/bmax-maven.yml` and the bmax of this branch: a compile
+error fails with findings and a second, different one blocks the Stop again; a Checkstyle warning fails lint; a docs-only
+edit skips compile and lint (497 ms); deleting a used class fails compile; a failing test fails the slow gate; the
+failure-ignore flag is caught by the guard; a slow gate after the commit is reused by the next one (13 ms).
+
+**Release dependency.** `templates/bmax-maven.yml` needs the deleted-file rule: it must not reach `main` pinned to bmax
+0.6.0. The release follows the 0.6.0 path: tag `cli/bmax/v0.6.1` on this branch, pin it in both locks (protected files,
+confirmed by the human), then merge.
