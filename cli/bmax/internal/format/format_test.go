@@ -265,8 +265,8 @@ func TestCollapseRepeats(t *testing.T) {
 		f("a.java", 1, 1, "warning", "", "foo"),               // another severity
 		f("a.java", 1, 1, "error", "r", "foo"),                // another rule
 		f("a.java", 4, 19, "error", "", "cannot find symbol"), // the summary of the first
-		f("b.java", 2, 0, "error", "", "x"),
-		f("b.java", 2, 0, "error", "", "x y"), // a longer repeat comes later: the first position takes its message
+		f("b.java", 2, 5, "error", "", "x"),
+		f("b.java", 2, 5, "error", "", "x y"), // a longer repeat comes later: the first position takes its message
 	}
 	var got []string
 	for _, g := range CollapseRepeats(in) {
@@ -279,9 +279,34 @@ func TestCollapseRepeats(t *testing.T) {
 		"a.java:1:2:error::foo",
 		"a.java:1:1:warning::foo",
 		"a.java:1:1:error:r:foo",
-		"b.java:2:0:error::x y",
+		"b.java:2:5:error::x y",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("got:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// Without a column, or a line, two reports at one place can be two errors (javac through Gradle prints no column:
+// `int a = "x", b = "y";` gives the same message twice on one line): they stay two. Many reports at one position
+// stay linear, and a repeat of an early one still collapses.
+func TestCollapseRepeatsNeedsAPosition(t *testing.T) {
+	f := func(line, col int, msg string) result.Finding {
+		return result.Finding{File: "A.java", Line: line, Col: col, Severity: "error", Message: msg}
+	}
+	in := []result.Finding{
+		f(3, 0, "incompatible types: String cannot be converted to int"),
+		f(3, 0, "incompatible types: String cannot be converted to int"),
+		f(0, 0, "unused file"), f(0, 0, "unused file"),
+	}
+	if got := CollapseRepeats(in); len(got) != 4 {
+		t.Errorf("want the 4 findings without a full position kept, got %+v", got)
+	}
+	var many []result.Finding
+	for i := 0; i < 5000; i++ {
+		many = append(many, f(1, 1, fmt.Sprintf("m%d", i)))
+	}
+	many = append(many, f(1, 1, "m0"))
+	if got := CollapseRepeats(many); len(got) != 5000 {
+		t.Errorf("want 5000 (the repeat of m0 collapsed), got %d", len(got))
 	}
 }
