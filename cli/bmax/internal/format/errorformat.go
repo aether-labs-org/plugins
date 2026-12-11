@@ -73,6 +73,42 @@ func errorformat(in Input) ([]result.Finding, bool, error) {
 	return out, true, nil
 }
 
+// CollapseRepeats drops a finding that repeats an earlier one: the same file, line, column, severity and rule, and
+// a message equal to the other's or extending it after a space. That is a tool restating its errors in a summary
+// (Maven prints every compile error twice, the first time with its symbol: and location: lines). The first position
+// stays, with the longer message. Console output only: a structured report lists each finding once.
+func CollapseRepeats(fs []result.Finding) []result.Finding {
+	type key struct {
+		file, sev, rule string
+		line, col       int
+	}
+	seen := map[key][]int{}
+	out := make([]result.Finding, 0, len(fs))
+	for _, f := range fs {
+		k := key{f.File, f.Severity, f.Rule, f.Line, f.Col}
+		repeat := false
+		for _, i := range seen[k] {
+			if extends(out[i].Message, f.Message) || extends(f.Message, out[i].Message) {
+				if len(f.Message) > len(out[i].Message) {
+					out[i].Message = f.Message
+				}
+				repeat = true
+				break
+			}
+		}
+		if !repeat {
+			seen[k] = append(seen[k], len(out))
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// extends reports whether long is short, or short followed by a space and more.
+func extends(long, short string) bool {
+	return strings.HasPrefix(long, short) && (len(long) == len(short) || long[len(short)] == ' ')
+}
+
 func normalizeSeverity(s string) string {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "warning", "warn", "w":

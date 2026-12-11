@@ -2,6 +2,7 @@ package format
 
 import (
 	"encoding/json"
+	"fmt"
 	"github.com/aether-labs-org/plugins/cli/bmax/internal/config"
 	"os"
 	"path/filepath"
@@ -247,5 +248,40 @@ func TestJavaPatternsAcceptADriveLetter(t *testing.T) {
 		if err != nil || !ok || len(got) != 1 || got[0].File != "C:\\work\\src\\Bad.java" || got[0].Line != 4 {
 			t.Errorf("%s: ok=%v err=%v got=%+v", name, ok, err, got)
 		}
+	}
+}
+
+// CollapseRepeats keeps one finding per report a tool repeats, and nothing else.
+func TestCollapseRepeats(t *testing.T) {
+	f := func(file string, line, col int, sev, rule, msg string) result.Finding {
+		return result.Finding{File: file, Line: line, Col: col, Severity: sev, Rule: rule, Message: msg}
+	}
+	in := []result.Finding{
+		f("a.java", 4, 19, "error", "", "cannot find symbol symbol: m() location: class A"),
+		f("a.java", 1, 1, "error", "", "foo"),
+		f("a.java", 1, 1, "error", "", "foobar"),              // not a repeat: no word boundary
+		f("a.java", 1, 1, "error", "", "foo"),                 // a repeat of the second
+		f("a.java", 1, 2, "error", "", "foo"),                 // another column
+		f("a.java", 1, 1, "warning", "", "foo"),               // another severity
+		f("a.java", 1, 1, "error", "r", "foo"),                // another rule
+		f("a.java", 4, 19, "error", "", "cannot find symbol"), // the summary of the first
+		f("b.java", 2, 0, "error", "", "x"),
+		f("b.java", 2, 0, "error", "", "x y"), // a longer repeat comes later: the first position takes its message
+	}
+	var got []string
+	for _, g := range CollapseRepeats(in) {
+		got = append(got, fmt.Sprintf("%s:%d:%d:%s:%s:%s", g.File, g.Line, g.Col, g.Severity, g.Rule, g.Message))
+	}
+	want := []string{
+		"a.java:4:19:error::cannot find symbol symbol: m() location: class A",
+		"a.java:1:1:error::foo",
+		"a.java:1:1:error::foobar",
+		"a.java:1:2:error::foo",
+		"a.java:1:1:warning::foo",
+		"a.java:1:1:error:r:foo",
+		"b.java:2:0:error::x y",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("got:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }

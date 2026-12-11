@@ -485,6 +485,50 @@ func TestFindingsOrder(t *testing.T) {
 	}
 }
 
+// A tool that repeats each error in a summary (Maven prints every compile error twice, the first time with its symbol:
+// and location: lines) gives one finding per error, with the fuller message: the recorded output has 3 errors.
+func TestRepeatedConsoleFindingsCountOnce(t *testing.T) {
+	const fx = "../../testdata/formats/errorformat/maven-compiler-3.15.0"
+	out, err := os.ReadFile(fx + ".txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd, err := os.ReadFile(fx + ".cmd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pattern := strings.Split(string(cmd), "\n")[3]
+	e, d := newExec(t, "version: 1\nscripts:\n  compile:\n    run: \"cat mvn.out; exit 1\"\n    format: errorformat\n    pattern: '"+pattern+"'\n")
+	if err := os.WriteFile(filepath.Join(d, "mvn.out"), out, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := runScript(t, e, "compile")
+	var got []string
+	for _, f := range r.Findings {
+		got = append(got, fmt.Sprintf("%s:%d:%d %s", filepath.Base(f.File), f.Line, f.Col, f.Message))
+	}
+	if len(r.Findings) != 3 || r.Counts.Error != 3 || r.Summary != "3 errors" {
+		t.Fatalf("want 3 errors, got %d (%+v, %q):\n%s", len(r.Findings), r.Counts, r.Summary, strings.Join(got, "\n"))
+	}
+	if !strings.Contains(strings.Join(got, "\n"), "Other.java:4:19 cannot find symbol symbol:   method missing() location: class demo.Other") {
+		t.Errorf("the fuller message must stay:\n%s", strings.Join(got, "\n"))
+	}
+}
+
+// A structured report lists each finding once by construction: two identical entries are two findings.
+func TestRepeatedReportFindingsStay(t *testing.T) {
+	e, _ := newExec(t, `version: 1
+scripts:
+  lint:
+    run: "printf '<checkstyle><file name=\"a.java\"><error line=\"1\" column=\"1\" severity=\"error\" message=\"m\" source=\"x\"/><error line=\"1\" column=\"1\" severity=\"error\" message=\"m\" source=\"x\"/></file></checkstyle>' > {report}; exit 1"
+    format: checkstyle
+    reports: "{report}"
+`)
+	if r := runScript(t, e, "lint"); len(r.Findings) != 2 {
+		t.Errorf("findings = %+v", r.Findings)
+	}
+}
+
 func TestJUnitSummaryFailedOfTotal(t *testing.T) {
 	e, _ := newExec(t, `version: 1
 scripts:
