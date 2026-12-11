@@ -35,7 +35,7 @@ scripts:
     requires: [java]
     # baseline: .agents/baselines/lint.tsv   # add when the repository already has findings (bmax measure lint)
   test:
-    # Spring Boot: one test context per distinct configuration; tests that read a git-ignored file (application-local.yml, .env) or
+    # Spring Boot: one test context per distinct configuration; tests that read a git-ignored file (application-local.yml, a local environment file) or
     # use Testcontainers (add requires: [docker]) must not reuse a PASS: add `reuse: false` to this script. Failsafe integration
     # tests run in `verify`, not `test`: see stack-jvm.md ("Failsafe") for the one script that covers both.
     run: ./mvnw -B test -Dsurefire.rerunFailingTestsCount=1
