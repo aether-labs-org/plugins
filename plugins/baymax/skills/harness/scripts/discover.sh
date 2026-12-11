@@ -85,7 +85,9 @@ have '(^|/)uv\.lock$' && emit package-manager uv "$(first '(^|/)uv\.lock$')"
 have '(^|/)poetry\.lock$' && emit package-manager poetry "$(first '(^|/)poetry\.lock$')"
 have '(^|/)Pipfile(\.lock)?$' && emit package-manager pipenv "$(first '(^|/)Pipfile(\.lock)?$')"
 if have '(^|/)requirements[^/]*\.txt$' && ! have '(^|/)(uv|poetry)\.lock$'; then emit package-manager pip "$(first '(^|/)requirements[^/]*\.txt$')"; fi
-have '(^|/)pom\.xml$' && emit package-manager maven "$(first '(^|/)pom\.xml$')"
+if have '(^|/)pom\.xml$'; then
+  if have '(^|/)mvnw$'; then emit package-manager maven "wrapper"; else emit package-manager maven "no wrapper"; fi
+fi
 if have '(^|/)build\.gradle(\.kts)?$'; then
   if have '(^|/)gradlew$'; then emit package-manager gradle "wrapper"; else emit package-manager gradle "no wrapper"; fi
 fi
@@ -98,7 +100,7 @@ if have '(^|/)playwright\.config\.[a-z]+$' || in_package_json '"@playwright/test
 if have '(^|/)cypress\.config\.[a-z]+$'; then emit test-runner cypress "$(first '(^|/)cypress\.config\.[a-z]+$')"; fi
 if have '(^|/)mocha(rc)?(\.[a-z]+)?$|(^|/)\.mocharc'; then emit test-runner mocha ""; fi
 if have '(^|/)(pytest\.ini|conftest\.py)$' || in_pyproject 'pytest' || mentions 'pytest' '(^|/)requirements[^/]*\.txt$'; then emit test-runner pytest "$(first '(^|/)(pytest\.ini|conftest\.py)$')"; fi
-if in_jvm_build 'junit'; then emit test-runner junit ""; fi
+if in_jvm_build 'junit|spring-boot-starter-test'; then emit test-runner junit ""; fi   # the Spring Boot starter brings JUnit 5 without naming it
 if in_jvm_build 'testng'; then emit test-runner testng ""; fi
 if in_jvm_build 'kotest'; then emit test-runner kotest ""; fi
 

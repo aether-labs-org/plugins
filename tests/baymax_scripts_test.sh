@@ -76,6 +76,16 @@ printf '%s\n' "$out" | grep -qxE "test-runner${TAB}junit(${TAB}.*)?"; check "dis
 printf '%s\n' "$out" | grep -qxE "arch-tool${TAB}archunit(${TAB}.*)?"; check "discover jvm: arch-tool archunit" $?
 has_line "$out" "$(line linter checkstyle config/checkstyle/checkstyle.xml)"; check "discover jvm: linter checkstyle with its config" $?
 
+r="$(mkrepo maven)"
+out="$(cd "$r" && bash "$SC/discover.sh" 2>&1)"
+has_line "$out" "$(line language java '2 files')"; check "discover maven: language java" $?
+has_line "$out" "$(line package-manager maven wrapper)"; check "discover maven: package-manager maven with wrapper" $?
+printf '%s\n' "$out" | grep -qxE "test-runner${TAB}junit(${TAB}.*)?"; check "discover maven: test-runner junit from spring-boot-starter-test (the pom does not name junit)" $?
+! grep -qi junit "$r/pom.xml"; check "discover maven: the fixture pom names no junit, so the starter alone is what finds the runner" $?
+has_line "$out" "$(line linter checkstyle config/checkstyle/checkstyle.xml)"; check "discover maven: linter checkstyle with its config" $?
+(cd "$r" && git rm -q -f mvnw)
+printf '%s\n' "$(cd "$r" && bash "$SC/discover.sh" 2>&1)" | grep -qxF "package-manager${TAB}maven${TAB}no wrapper"; check "discover maven: no mvnw -> package-manager maven no wrapper" $?
+
 r2="$(mkrepo typescript)"
 printf '{"name":"x","engines":{"node":">=22"}}\n' > "$r2/package.json"
 printf '%s\n' "$(cd "$r2" && bash "$SC/discover.sh")" | grep -qE "^runtime${TAB}node${TAB}v?[^,${TAB}]+, package.json engines$"; check "discover: runtime reports a package.json engines pin" $?
