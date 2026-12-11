@@ -20,6 +20,7 @@ import (
 
 	"github.com/aether-labs-org/plugins/cli/bmax/internal/config"
 	"github.com/aether-labs-org/plugins/cli/bmax/internal/scope"
+	"github.com/aether-labs-org/plugins/cli/bmax/internal/trace"
 )
 
 // Loosening is one change that makes the harness weaker.
@@ -122,6 +123,7 @@ type catFile struct {
 }
 
 func newCatFile(root string) *catFile {
+	defer trace.Span("git cat-file")() // the start: the one process then serves every read of the guard
 	cmd := exec.Command("git", "cat-file", "--batch")
 	cmd.Dir = root
 	in, err := cmd.StdinPipe()

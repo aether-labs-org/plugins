@@ -1,0 +1,50 @@
+[
+  {
+    "file": "/work/src/main/java/demo/Bad.java",
+    "line": 4,
+    "col": 17,
+    "rule": "",
+    "severity": "error",
+    "message": "incompatible types: java.lang.String cannot be converted to int"
+  },
+  {
+    "file": "/work/src/main/java/demo/Bad.java",
+    "line": 6,
+    "col": 28,
+    "rule": "",
+    "severity": "error",
+    "message": "incompatible types: int cannot be converted to java.lang.String"
+  },
+  {
+    "file": "/work/src/main/java/demo/Other.java",
+    "line": 4,
+    "col": 19,
+    "rule": "",
+    "severity": "error",
+    "message": "cannot find symbol symbol:   method missing() location: class demo.Other"
+  },
+  {
+    "file": "/work/src/main/java/demo/Bad.java",
+    "line": 4,
+    "col": 17,
+    "rule": "",
+    "severity": "error",
+    "message": "incompatible types: java.lang.String cannot be converted to int"
+  },
+  {
+    "file": "/work/src/main/java/demo/Bad.java",
+    "line": 6,
+    "col": 28,
+    "rule": "",
+    "severity": "error",
+    "message": "incompatible types: int cannot be converted to java.lang.String"
+  },
+  {
+    "file": "/work/src/main/java/demo/Other.java",
+    "line": 4,
+    "col": 19,
+    "rule": "",
+    "severity": "error",
+    "message": "cannot find symbol"
+  }
+]

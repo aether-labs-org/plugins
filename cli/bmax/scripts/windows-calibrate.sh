@@ -12,7 +12,7 @@
 #   bash <path to>/windows-calibrate.sh -n 50      # more samples, a steadier median
 # Send back the whole output (it is a few lines of "label<TAB>median ms", plus the machine and tool versions).
 #
-# It changes nothing in the repository, apart from the evidence `bmax gate fast` stores under .agents/run/ (run with BMAX_FRESH=1, so
+# It changes nothing in the repository (a first ./mvnw -v may download Maven into ~/.m2), apart from the evidence `bmax gate fast` stores under .agents/run/ (run with BMAX_FRESH=1, so
 # a reused PASS does not stand in for the run). The gate and the
 # count of untracked files are measured once: they are the rows that grow with the repository.
 set -u
@@ -98,6 +98,18 @@ row "fork: find -cnewer (ms)" "$(median_ms "$find_bin" .agents/bmax.lock -cnewer
 echo "# bmax"
 row "wrapper: bmax version (ms)" "$(median_ms sh .agents/bin/bmax version)"
 row "hook: PreToolUse, Read payload (ms)" "$(median_ms pretooluse)"
+echo "# Maven (rows are n/a without the tool): mvnw 3.3.4 forks about 105 more processes per call than mvn (counted on Linux)"
+if [ -f mvnw ]; then
+  sh ./mvnw -v >/dev/null 2>&1 # the first call may download the distribution into ~/.m2
+  row "./mvnw -v (ms)" "$(median_ms sh ./mvnw -v)"
+else
+  row "./mvnw -v (ms)" "n/a"
+fi
+if command -v mvn >/dev/null 2>&1; then
+  row "mvn -v (ms)" "$(median_ms mvn -v)"
+else
+  row "mvn -v (ms)" "n/a"
+fi
 echo "# once, they grow with the repository"
 t0=$(now_us)
 # BMAX_FRESH=1 keeps a reused PASS from standing in for the run (an engine before 0.6.0 ignores it)

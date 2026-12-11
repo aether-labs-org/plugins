@@ -255,26 +255,37 @@ func (e Exec) Script(ctx context.Context, id string, extra []string) (result.Res
 }
 
 // scopeFiles lists the files a script with a files: glob sees: the gate's captured changes when there are any,
-// else what git says. Without a files: glob it returns nil.
+// else what git says. Without a files: glob it returns nil. A script that receives no files (pass_files: false, no
+// builtin, no exec) also matches the glob against the deleted paths: it runs to see what the deletion broke, and has
+// no list to hand over that a deletion would empty. A script that receives files sees existing files only.
 func (e Exec) scopeFiles(s config.Script) ([]string, error) {
 	if s.Files == "" {
 		return nil, nil
 	}
-	var all []string
+	var all, gone []string
 	var err error
 	switch {
 	case e.State != nil:
-		all = e.State.Changed
+		all, gone = e.State.Changed, e.State.Deleted
 	case e.All:
 		all, err = scope.Candidates(e.Root) // tracked and untracked-not-ignored: a greenfield repository has nothing tracked
-	default:
+	case receivesFiles(s):
 		all, err = scope.Changed(e.Root, e.Changes)
+	default:
+		all, gone, err = scope.ChangedAndDeleted(e.Root, e.Changes)
 	}
 	if err != nil {
 		return nil, err
 	}
+	if len(gone) > 0 && !receivesFiles(s) {
+		all = scope.Union(all, gone)
+	}
 	return scope.Match(s.Files, all), nil
 }
+
+// receivesFiles reports whether the script is handed the files its glob selected: a builtin and an exec script
+// always are, a run command unless pass_files is false.
+func receivesFiles(s config.Script) bool { return s.Builtin != "" || s.Exec != "" || s.PassesFiles() }
 
 // neverReused are the builtins whose verdict depends on git state outside the key: the upstream branch moves with
 // a fetch (merge-check), the branch name is not in HEAD (branch-name), the message is not in the tree.

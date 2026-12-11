@@ -45,8 +45,8 @@ Each write is a separate Write/Edit that the human confirms:
 1. the wrapper and the lock: `.agents/bin/bmax` from `bmax/bin/bmax` and `.agents/bmax.lock` from `bmax/bmax.lock` of this plugin
    (copy the lock exactly; never bump the pin silently);
 2. `.agents/bmax.yml` from the stack template, adapted: [typescript](../templates/bmax-typescript.yml),
-   [python](../templates/bmax-python.yml), [jvm](../templates/bmax-jvm.yml) (quote any `run:` that contains `{report}` inside a
-   flow mapping, or use the block form);
+   [python](../templates/bmax-python.yml), [jvm](../templates/bmax-jvm.yml) (Gradle), [maven](../templates/bmax-maven.yml) (quote
+   any `run:` that contains `{report}` inside a flow mapping, or use the block form);
 3. native tool configs the scripts need (the architecture tool configuration, the linter configuration), from
    `templates/architecture/` (`dependency-cruiser-<style>.cjs`, `import-linter-<style>.toml`, `archunit-<style>.java` for the styles
    `hexagonal`, `layered`, `clean`, `modular`), each placeholder replaced with the real path or package, and named in the owning

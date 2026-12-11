@@ -21,6 +21,7 @@ import (
 const runPrefix = ".agents/run/"
 
 func git(root string, args ...string) ([]byte, error) {
+	defer trace.Span("git " + args[0])()
 	cmd := exec.Command("git", append([]string{"-c", "core.quotepath=off"}, args...)...)
 	cmd.Dir = root
 	var out bytes.Buffer
@@ -29,126 +30,233 @@ func git(root string, args ...string) ([]byte, error) {
 	return out.Bytes(), err
 }
 
-// diffFlags make a diff independent of the user's git configuration: no external diff driver, no textconv filter, no
-// colour. The bytes are what hashes into the fingerprint.
-var diffFlags = []string{"--binary", "--no-ext-diff", "--no-textconv", "--no-color"}
-
-// Fingerprint returns HEAD and a hash of the uncommitted state: the diff
-// against HEAD (or, before the first commit, the index and the index against the work tree) plus the content hash
-// of every untracked file, and of every file git was told not to look at (skip-worktree, assume-unchanged), whose
-// edits no diff shows. Paths under .agents/run/ (the evidence) are excluded.
-// Outside a git work tree both fields are empty.
-func Fingerprint(root string) result.Tree {
-	var t result.Tree
-	if out, err := git(root, "rev-parse", "--is-inside-work-tree"); err != nil || strings.TrimSpace(string(out)) != "true" {
-		return t
+// statusArgs is the one status command of a capture and of the check after each script: porcelain v2 (stable,
+// NUL-terminated), every untracked file, without the evidence directory. A staged rename is one record that names
+// both paths, as the check after each script has always seen it. With branch it also prints HEAD's commit
+// (# branch.oid), without counting commits ahead or behind.
+func statusArgs(branch bool) []string {
+	a := []string{"status", "--porcelain=v2", "-z", "--untracked-files=all"}
+	if branch {
+		a = append(a, "--branch", "--no-ahead-behind")
 	}
-	exclude := []string{"--", ".", ":(exclude).agents/run"}
-	h := sha256.New()
-	if out, err := git(root, "rev-parse", "-q", "--verify", "HEAD"); err == nil {
-		t.Head = strings.TrimSpace(string(out))
-		diff, _ := git(root, append(append([]string{"diff", "HEAD"}, diffFlags...), exclude...)...)
-		h.Write(diff)
-	} else {
-		diff, _ := git(root, append(append([]string{"diff", "--cached"}, diffFlags...), exclude...)...)
-		h.Write(diff)
-		// no HEAD to compare with: the index against the work tree is what an edit of an added file changes
-		wt, _ := git(root, append(append([]string{"diff"}, diffFlags...), exclude...)...)
-		h.Write([]byte("\x00worktree\x00"))
-		h.Write(wt)
-	}
-
-	// One listing gives both the untracked files ('?') and the tracked ones git does not look at: 'S' (skip-worktree)
-	// and a lower-case tag (assume-unchanged).
-	if out, err := git(root, "ls-files", "-v", "-z", "--cached", "--others", "--exclude-standard"); err == nil {
-		var paths, hidden []string
-		for _, rec := range strings.Split(string(out), "\x00") {
-			if len(rec) < 3 {
-				continue
-			}
-			tag, p := rec[0], rec[2:]
-			switch {
-			case strings.HasPrefix(p, runPrefix):
-			case tag == '?':
-				paths = append(paths, p)
-			case tag == 'S' || (tag >= 'a' && tag <= 'z'):
-				hidden = append(hidden, p)
-			}
-		}
-		sort.Strings(paths)
-		defer trace.Span("fingerprint.hashObjects")(fmt.Sprint(len(paths), " untracked"))
-		sums := hashObjects(root, paths)
-		for i, p := range paths {
-			h.Write([]byte(p))
-			h.Write([]byte{0})
-			h.Write([]byte(sums[i]))
-			h.Write([]byte{'\n'})
-		}
-		if len(hidden) > 0 {
-			sort.Strings(hidden)
-			// a path that is not there (a sparse checkout) hashes empty without a process of its own
-			var present []string
-			for _, p := range hidden {
-				if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(p))); err == nil {
-					present = append(present, p)
-				}
-			}
-			byPath := map[string]string{}
-			for i, sum := range hashObjects(root, present) {
-				byPath[present[i]] = sum
-			}
-			for _, p := range hidden {
-				h.Write([]byte("\x00hidden\x00"))
-				h.Write([]byte(p))
-				h.Write([]byte{0})
-				h.Write([]byte(byPath[p]))
-				h.Write([]byte{'\n'})
-			}
-		}
-	}
-	t.DiffHash = hex.EncodeToString(h.Sum(nil))
-	return t
+	return append(a, "--", ".", ":(exclude)"+strings.TrimSuffix(runPrefix, "/"))
 }
 
-// hashObjects returns the git blob id of each path, in order: one `git hash-object --stdin-paths` for all of them
-// (one process, whatever the number of untracked files). A path git cannot take on a line (a newline in the name)
-// or a batch that fails (an unreadable file) falls back to one process per path, where an unreadable file gets an
-// empty id, as before.
+// statusRec is one record of a porcelain v2 status.
+type statusRec struct {
+	kind byte   // '1' ordinary change, '2' rename or copy (path is the new name), 'u' unmerged, '?' untracked
+	x, y byte   // index and work-tree status, '.' when unchanged; '?' for an untracked file
+	sub  string // "N..." for a file, "S<c><m><u>" for a submodule
+	raw  string // the record as git printed it
+	path string
+	orig string // of a rename or copy: the original path
+	// Of an ordinary change or a rename ('1', '2'): the mode in HEAD and in the work tree, and the blob id in HEAD.
+	modeHead, modeWork, blobHead string
+}
+
+func parseRec(r string) (statusRec, bool) {
+	rec := statusRec{kind: r[0], raw: r}
+	n := 0
+	switch r[0] {
+	case '1':
+		n = 9
+	case '2':
+		n = 10
+	case 'u':
+		n = 11
+	case '?', '!':
+		rec.x, rec.y, rec.sub, rec.path = '?', '?', "N...", r[2:]
+		return rec, r[0] == '?'
+	default:
+		return rec, false
+	}
+	f := strings.SplitN(r, " ", n)
+	if len(f) != n || len(f[1]) != 2 {
+		return rec, false
+	}
+	rec.x, rec.y, rec.sub, rec.path = f[1][0], f[1][1], f[2], f[n-1]
+	if rec.kind != 'u' { // 1 XY sub mH mI mW hH hI [score] path
+		rec.modeHead, rec.modeWork, rec.blobHead = f[3], f[5], f[6]
+	}
+	return rec, true
+}
+
+// snapshot is one pass over the work tree. git status is the only command that reads every tracked file and walks
+// the untracked ones; the index listing reads only the index; then one hash-object hashes the files whose content
+// git does not hold: untracked, edited in the work tree, or hidden from git (skip-worktree, assume-unchanged).
+type snapshot struct {
+	head   string // HEAD's commit, "" before the first commit
+	status string // the status records without the branch header: what Status returns for the same tree
+	recs   []statusRec
+	index  []byte            // git ls-files -s -v -z
+	sums   map[string]string // the work-tree content of a path: its blob id, or "symlink <target>"
+	digest string
+}
+
+func readSnapshot(root string) (snapshot, error) {
+	var snap snapshot
+	out, err := git(root, statusArgs(true)...)
+	if err != nil {
+		return snap, fmt.Errorf("%s is not inside a git work tree (git status: %v)", root, err)
+	}
+	var status strings.Builder
+	fields := strings.Split(string(out), "\x00")
+	for i := 0; i < len(fields); i++ {
+		r := fields[i]
+		if len(r) < 3 {
+			continue
+		}
+		if strings.HasPrefix(r, "# ") {
+			if v, ok := strings.CutPrefix(r, "# branch.oid "); ok && v != "(initial)" {
+				snap.head = v
+			}
+			continue
+		}
+		status.WriteString(r)
+		status.WriteByte(0)
+		rec, ok := parseRec(r)
+		if r[0] == '2' && i+1 < len(fields) { // the original path follows a rename record
+			i++
+			status.WriteString(fields[i])
+			status.WriteByte(0)
+			rec.raw += "\x00" + fields[i]
+			rec.orig = fields[i]
+		}
+		if ok {
+			snap.recs = append(snap.recs, rec)
+		}
+	}
+	snap.status = status.String()
+
+	if snap.index, err = git(root, "ls-files", "-s", "-v", "-z"); err != nil {
+		return snap, fmt.Errorf("git ls-files -s: %w", err)
+	}
+	// Hidden files: tag 'S' (skip-worktree) or a lower-case tag (assume-unchanged); git status does not look at them.
+	var hidden []string
+	for _, r := range strings.Split(string(snap.index), "\x00") {
+		tab := strings.IndexByte(r, '\t')
+		if len(r) < 3 || tab < 0 {
+			continue
+		}
+		if tag, p := r[0], r[tab+1:]; (tag == 'S' || (tag >= 'a' && tag <= 'z')) && !strings.HasPrefix(p, runPrefix) {
+			hidden = append(hidden, p)
+		}
+	}
+	sort.Strings(hidden)
+
+	// The work-tree content git does not already name, read from the file system as it is: a regular file is hashed
+	// by git (one hash-object for all of them), a symlink is its target text (what git stores; hashing would follow
+	// the link), and a path that is not there (deleted, a sparse checkout) or is not a file (an untracked nested
+	// repository, "dir/") has no content: its record says what it is. A conflicted file is read whatever its record
+	// says: "deleted by them" (u UD) keeps our version in the work tree.
+	snap.sums = map[string]string{}
+	var paths []string
+	consider := func(p string) {
+		full := filepath.Join(root, filepath.FromSlash(p))
+		fi, err := os.Lstat(full)
+		switch {
+		case err != nil:
+		case fi.Mode()&os.ModeSymlink != 0:
+			if target, err := os.Readlink(full); err == nil {
+				snap.sums[p] = "symlink " + target
+			}
+		case fi.Mode().IsRegular():
+			paths = append(paths, p)
+		}
+	}
+	for _, rc := range snap.recs {
+		submodule := rc.sub != "" && rc.sub[0] == 'S'
+		sameAsIndex := rc.y == '.' && rc.kind != 'u' // the index blob id in the record already names the content
+		if !submodule && !sameAsIndex {
+			consider(rc.path)
+		}
+	}
+	for _, p := range hidden {
+		consider(p)
+	}
+	endHash := trace.Span("fingerprint.hashObjects")
+	for i, sum := range hashObjects(root, paths) {
+		snap.sums[paths[i]] = sum
+	}
+	endHash(fmt.Sprint(len(paths), " files"))
+
+	h := sha256.New()
+	h.Write([]byte("bmax-state-2\x00"))
+	for _, rc := range snap.recs {
+		h.Write([]byte(rc.raw))
+		h.Write([]byte{0})
+		h.Write([]byte(snap.sums[rc.path]))
+		h.Write([]byte{'\n'})
+	}
+	for _, p := range hidden {
+		h.Write([]byte("\x00hidden\x00"))
+		h.Write([]byte(p))
+		h.Write([]byte{0})
+		h.Write([]byte(snap.sums[p]))
+		h.Write([]byte{'\n'})
+	}
+	snap.digest = hex.EncodeToString(h.Sum(nil))
+	return snap, nil
+}
+
+// Fingerprint returns HEAD and a hash of the uncommitted state: every path git status reports (what differs between
+// HEAD, the index and the work tree, with the blob ids of HEAD and the index) with the content hash of its work-tree
+// file when that differs from the index, every untracked file with its content hash, and every file git was told not
+// to look at (skip-worktree, assume-unchanged), whose edits no status shows. Paths under .agents/run/ (the evidence)
+// are excluded. Outside a git work tree both fields are empty.
+func Fingerprint(root string) result.Tree {
+	snap, err := readSnapshot(root)
+	if err != nil {
+		return result.Tree{}
+	}
+	return result.Tree{Head: snap.head, DiffHash: snap.digest}
+}
+
+// hashObjects returns the git blob id of each path, in order, with one `git hash-object --stdin-paths` for all of
+// them (one process, whatever the number of files). git stops at the first path it cannot read: that path gets an
+// empty id and the batch goes on from the next one, so an unreadable or vanished file costs one more process, not
+// one per file. A path git cannot take on a line gets a process of its own: a newline in the name, or a leading
+// double quote (git unquotes such a line as a C string, and would hash another file or stop).
 func hashObjects(root string, paths []string) []string {
 	sums := make([]string, len(paths))
 	var batch []int
-	var in bytes.Buffer
 	for i, p := range paths {
-		if strings.ContainsAny(p, "\n\r") {
+		if strings.ContainsAny(p, "\n\r") || strings.HasPrefix(p, `"`) {
+			sum, _ := git(root, "hash-object", "--", p) // unreadable file: empty hash
+			sums[i] = strings.TrimSpace(string(sum))
 			continue
 		}
 		batch = append(batch, i)
-		in.WriteString(p)
-		in.WriteByte('\n')
 	}
-	ok := false
-	if len(batch) > 0 {
+	for len(batch) > 0 {
+		var in bytes.Buffer
+		for _, i := range batch {
+			in.WriteString(paths[i])
+			in.WriteByte('\n')
+		}
+		end := trace.Span("git hash-object")
 		cmd := exec.Command("git", "hash-object", "--stdin-paths")
 		cmd.Dir = root
 		cmd.Stdin = &in
 		var out bytes.Buffer
 		cmd.Stdout = &out
-		if cmd.Run() == nil {
-			lines := strings.Split(strings.TrimRight(out.String(), "\n"), "\n")
-			if len(lines) == len(batch) {
-				for k, i := range batch {
-					sums[i] = strings.TrimSpace(lines[k])
-				}
-				ok = true
-			}
+		err := cmd.Run()
+		end()
+		var lines []string
+		if s := strings.TrimRight(out.String(), "\n"); s != "" {
+			lines = strings.Split(s, "\n")
 		}
-	}
-	for i, p := range paths {
-		if ok && sums[i] != "" {
-			continue
+		if len(lines) > len(batch) {
+			lines = lines[:len(batch)]
 		}
-		sum, _ := git(root, "hash-object", "--", p) // unreadable file: empty hash
-		sums[i] = strings.TrimSpace(string(sum))
+		for k, line := range lines {
+			sums[batch[k]] = strings.TrimSpace(line)
+		}
+		if err == nil && len(lines) == len(batch) {
+			break
+		}
+		// batch[len(lines)] is the path git could not read: it keeps an empty id
+		batch = batch[min(len(lines)+1, len(batch)):]
 	}
 	return sums
 }
@@ -156,12 +264,13 @@ func hashObjects(root string, paths []string) []string {
 // State is the git state a gate starts from, captured once and handed to every script of the gate.
 type State struct {
 	Tree  result.Tree // Fingerprint(root)
-	Index string      // hex sha256 of `git ls-files -s -z`
+	Index string      // hex sha256 of `git ls-files -s -v -z`
 	Base  string      // the commit the changes are measured against: HEAD for worktree and staged, the branch base for branch; "" when unborn
 	// BranchBase is what builtins compare with in every gate (scope.BranchBase: BMAX_GUARD_BASE, else the
 	// merge-base with origin/HEAD, else HEAD); "" when unborn.
 	BranchBase string
-	Changed    []string // scope.Changed(root, b), or scope.Candidates(root) when all
+	Changed    []string // the files scope.Changed(root, b) lists, from the same status; scope.Candidates(root) when all
+	Deleted    []string // the changed paths absent from the work tree (deleted, renamed away, or outside a sparse checkout): with Changed, what a script that receives no files matches files: against
 	Status     string   // Status(root)
 	// IndexFile is the absolute path of the index bmax's own git calls read: the hook's GIT_INDEX_FILE when set
 	// (git commit -a hands over index.lock), else the default index of this work tree. AltIndex is true when the
@@ -189,6 +298,7 @@ func IndexFile(root string) (path string, alt bool) {
 
 // defaultIndex asks git for the index without the hook's GIT_INDEX_FILE (git would echo it back).
 func defaultIndex(root string) string {
+	defer trace.Span("git rev-parse")()
 	cmd := exec.Command("git", "rev-parse", "--git-path", "index")
 	cmd.Dir = root
 	for _, e := range os.Environ() {
@@ -227,17 +337,19 @@ func sameFile(a, b string) bool {
 func Capture(root string, b scope.Base, all bool) (State, error) {
 	defer trace.Span("capture")()
 	var st State
-	st.Tree = Fingerprint(root)
-	if st.Tree.DiffHash == "" {
-		return st, fmt.Errorf("%s is not inside a git work tree", root)
+	switch b {
+	case scope.Worktree, scope.Staged, scope.Branch:
+	default:
+		return st, fmt.Errorf("unknown change base %q", b)
 	}
-	idx, err := git(root, "ls-files", "-s", "-z")
+	snap, err := readSnapshot(root)
 	if err != nil {
-		return st, fmt.Errorf("git ls-files -s: %w", err)
+		return st, err
 	}
-	sum := sha256.Sum256(idx)
+	st.Tree = result.Tree{Head: snap.head, DiffHash: snap.digest}
+	sum := sha256.Sum256(snap.index)
 	st.Index = hex.EncodeToString(sum[:])
-	if st.BranchBase, err = scope.BranchBase(root); err != nil {
+	if st.BranchBase, err = scope.BranchBaseAt(root, snap.head); err != nil {
 		return st, err
 	}
 	switch b {
@@ -249,22 +361,75 @@ func Capture(root string, b scope.Base, all bool) (State, error) {
 	if all {
 		st.Changed, err = scope.Candidates(root)
 	} else {
-		st.Changed, err = scope.Changed(root, b)
+		st.Changed, st.Deleted, err = changed(root, b, st.Base, snap)
 	}
 	if err != nil {
 		return st, err
 	}
-	if st.Status, err = Status(root); err != nil {
-		return st, err
-	}
+	st.Status = snap.status
 	st.IndexFile, st.AltIndex = IndexFile(root)
 	return st, nil
 }
 
-// Status is `git status --porcelain=v2 -z --untracked-files=all`, without the evidence directory: a compact,
-// path-keyed view of what differs from HEAD, cheap enough to take after every script.
+// changed is scope.ChangedAndDeleted computed from a snapshot instead of from more passes over the work tree:
+//   - staged: the paths whose index entry differs from HEAD (deletions are listed apart);
+//   - worktree: every path the status reports, staged, unstaged or untracked (deleted files are listed apart);
+//   - branch: the same, plus what changed between the base and HEAD, read from the two commits (no work-tree file is
+//     read). A file changed after the base and restored to its base content in the work tree is listed: a script
+//     sees one file more than a direct diff with the base would give, never one less.
+//
+// The second result holds the deleted paths: from the records (a deletion, the original path of a rename) and, on a
+// branch, from the same diff that lists the other changes.
+func changed(root string, b scope.Base, base string, snap snapshot) (files, deleted []string, err error) {
+	if b == scope.Branch && base != "" && snap.head == "" {
+		// a branch base before the first commit of this branch (BMAX_GUARD_BASE on an orphan branch): the records
+		// say what differs from nothing, not from the base; rare enough to ask git the long way
+		return scope.ChangedAndDeleted(root, b)
+	}
+	var gone []string
+	for _, rc := range snap.recs {
+		if rc.kind == '2' && rc.orig != "" && (b != scope.Staged || rc.x == 'R') {
+			// the original path of a rename; on the staged base only of one the index holds (a rename in the work
+			// tree alone, git add -N, leaves the original in the commit)
+			gone = append(gone, rc.orig)
+		}
+		if b == scope.Staged {
+			stagedDeletion := rc.x == 'D' && rc.kind != 'u'
+			if stagedDeletion {
+				gone = append(gone, rc.path)
+			}
+			if rc.kind == '?' || rc.x == '.' || stagedDeletion {
+				continue
+			}
+		} else if rc.sub == "S..U" || sameAsHead(rc, snap.sums[rc.path]) {
+			// a submodule whose only change is untracked files in it, and a change staged then undone in the work
+			// tree: git diff against HEAD lists neither
+			continue
+		}
+		files = append(files, rc.path)
+	}
+	if b == scope.Branch && base != "" && base != snap.head {
+		out, err := git(root, "diff", "--name-status", "-z", "--no-renames", base, snap.head)
+		if err != nil {
+			return nil, nil, fmt.Errorf("git diff %s %s: %w", base, snap.head, err)
+		}
+		kept, dels := scope.SplitNameStatus(out)
+		files, gone = append(files, kept...), append(gone, dels...)
+	}
+	files, missing := scope.Partition(root, files)
+	return files, scope.Gone(root, append(missing, gone...)), nil
+}
+
+// sameAsHead reports whether the work-tree file of an ordinary change record holds what HEAD holds (same blob, same
+// mode) although the index differs: a change staged and then undone in the work tree.
+func sameAsHead(rc statusRec, work string) bool {
+	return rc.kind == '1' && rc.x != '.' && rc.y != '.' && work != "" && work == rc.blobHead && rc.modeWork == rc.modeHead
+}
+
+// Status is the status a capture records (statusArgs, without the branch header): a compact, path-keyed view of
+// what differs from HEAD, cheap enough to take after every script.
 func Status(root string) (string, error) {
-	out, err := git(root, "status", "--porcelain=v2", "-z", "--untracked-files=all", "--", ".", ":(exclude).agents/run")
+	out, err := git(root, statusArgs(false)...)
 	if err != nil {
 		return "", fmt.Errorf("git status: %w", err)
 	}

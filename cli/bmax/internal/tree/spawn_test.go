@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
 	"strings"
 	"testing"
 
@@ -49,8 +48,9 @@ func TestFingerprintSpawnsIndependentOfUntracked(t *testing.T) {
 	}
 }
 
-// The batched hashing must give the same DiffHash as hashing each file on its own, so that a stored green
-// fingerprint (stop-state.json) stays valid across the upgrade.
+// The batched hashing must give the same DiffHash as hashing each file on its own process. (Until 0.6 the
+// reference was `git diff HEAD --binary` plus the untracked files, to keep stop-state.json's green fingerprint valid
+// across that upgrade; 0.6 dropped the green fingerprint, and the state is now one git status: the reference follows.)
 func TestFingerprintSameHashAsPerFile(t *testing.T) {
 	d := repo(t)
 	write(t, d, "a.txt", "changed\n")
@@ -65,18 +65,25 @@ func TestFingerprintSameHashAsPerFile(t *testing.T) {
 		return out
 	}
 	h := sha256.New()
-	h.Write(run("diff", "HEAD", "--binary", "--", ".", ":(exclude).agents/run"))
-	var paths []string
-	for _, p := range strings.Split(string(run("ls-files", "--others", "--exclude-standard", "-z")), "\x00") {
-		if p != "" {
-			paths = append(paths, p)
+	h.Write([]byte("bmax-state-2\x00"))
+	status := run("status", "--porcelain=v2", "-z", "--untracked-files=all", "--", ".", ":(exclude).agents/run")
+	for _, rec := range strings.Split(string(status), "\x00") {
+		if len(rec) < 3 {
+			continue
 		}
-	}
-	sort.Strings(paths)
-	for _, p := range paths {
-		h.Write([]byte(p))
+		var path string
+		var hash bool
+		if rec[0] == '?' {
+			path, hash = rec[2:], true
+		} else {
+			f := strings.SplitN(rec, " ", 9) // 1 XY sub mH mI mW hH hI path
+			path, hash = f[8], f[1][1] != '.'
+		}
+		h.Write([]byte(rec))
 		h.Write([]byte{0})
-		h.Write([]byte(strings.TrimSpace(string(run("hash-object", "--", p)))))
+		if hash {
+			h.Write([]byte(strings.TrimSpace(string(run("hash-object", "--", path)))))
+		}
 		h.Write([]byte{'\n'})
 	}
 	if want := hex.EncodeToString(h.Sum(nil)); got.DiffHash != want {

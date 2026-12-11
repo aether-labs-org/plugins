@@ -32,6 +32,8 @@ cannot be redeclared).
 - `files: "*.{ts,tsx}"` globs the changed files; matches are appended as arguments (`pass_files: true` by default). No match is a
   `skip` ("no changed files in scope"), never a silent pass. `pass_files: false` runs the command once without file arguments
   (tools that must see the whole project: `tsc`, `mypy`).
+- `files:` selects when a script runs, so a script that is skipped for lack of a match is a check that did not happen. See
+  [Skipping a script by `files:`](#skipping-a-script-by-files) below.
 - `format`: `junit`, `sarif`, `checkstyle`, `eslint-json` or `errorformat` (one regular expression with the named groups `file`,
   `line`, `col`, `rule`, `severity`, `message`; indented lines after a match continue its message). A parser enriches a failure;
   it never turns a non-zero exit into a pass. No format means only the exit code and a generic reduction.
@@ -91,8 +93,9 @@ test-presence:
 ## Result reuse
 
 A gate does not run a script a second time on the exact same state. Each script has a **key**: the bmax version, OS and
-architecture, HEAD, a digest of the index, the work tree (the diff against HEAD plus the content of untracked files and of files
-flagged skip-worktree or assume-unchanged), the base of the gate's `changes` (a ref in `BMAX_GUARD_BASE` counts as the commit it
+architecture, HEAD, a digest of the index, the work tree (every record of one `git status`, plus the content of each path
+whose work-tree copy git does not name: unstaged and untracked files, conflicted paths, and files flagged skip-worktree or
+assume-unchanged), the base of the gate's `changes` (a ref in `BMAX_GUARD_BASE` counts as the commit it
 resolves to), the script's configuration, the files it receives, and the path, size and mtime of every `requires:` binary
 (a JDK or gitleaks upgrade invalidates it). A PASS is stored under `.agents/run/reuse.json` and reused by any gate (the Stop
 hook, `bmax gate`, the pre-commit and pre-push hooks) while the key is the same and the entry is younger than **24 hours**; the
@@ -132,6 +135,26 @@ behind the newest stored PASS of each script, so the evidence of a reused slow g
 
 `staged` narrows the file list only; tools read content from disk. A tool-native "affected" selection (`vitest --changed`, `nx
 affected`) is preferred over a file list when it exists.
+
+## Skipping a script by `files:`
+
+`files:` makes a script run only when a changed path matches its glob. That is the saving (a Maven compile and Checkstyle took 7.3 s
+for a turn that touched only docs, and 25 ms with `files:`) and the risk: a script that is skipped checks nothing.
+
+- **Never filter** `guard` (a builtin that always runs), a `security` script (`secrets`, `secrets-staged`: a skipped one fails the
+  gate), `merge-check`, or the test script of the slow gate. Resources, migrations, configuration and a changed dependency change
+  test results without touching a source file.
+- **Put the build and tool configuration in the glob**, not only the sources: `pom.xml` and `.mvn/**`, `build.gradle*` and
+  `gradle.properties`, `tsconfig*.json`, `package.json`, `pyproject.toml`, and the linter's own configuration file. A change there
+  alters the verdict without touching a source file. So do the inputs of a code generator (an OpenAPI spec, `*.proto`, `*.xsd`,
+  `*.avsc`, `*.g4`, jOOQ's schema, `lombok.config`), which change the generated sources, and the other files the tool reads
+  (Checkstyle in Maven also checks the resources' `*.properties`).
+- **A deletion counts when the script is handed no files** (`pass_files: false`, as for a compile or a type check): deleting a
+  class that another one still uses runs the script, which then fails. A script that receives the files (a per-file linter)
+  does not run after a deletion alone, because it would receive an empty list. This needs a bmax that has the rule (0.6.1 or
+  newer); an older one skips the compile and the gate passes.
+- **Adding or changing `files:` on a script that already exists is a loosening**: the guard reports it as `files narrowed`, so the
+  human confirms it like any other loosening (the ADR names the script and the glob). Narrowing a glob later is the same.
 
 ## Ratchet or strict
 

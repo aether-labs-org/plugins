@@ -242,3 +242,34 @@ func TestBatchesUnderLimit(t *testing.T) {
 		t.Errorf("empty: %v", got)
 	}
 }
+
+func TestChangedAndDeleted(t *testing.T) {
+	d := repoWithCommit(t)
+	write(t, d, "keep.txt", "k")
+	write(t, d, "drop.txt", "d")
+	g(t, d, "add", "-A")
+	g(t, d, "commit", "-q", "-m", "two")
+	if err := os.Remove(d + "/drop.txt"); err != nil {
+		t.Fatal(err)
+	}
+	write(t, d, "keep.txt", "k2")
+	for _, b := range []Base{Worktree, Branch} {
+		files, deleted, err := ChangedAndDeleted(d, b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Join(files, "|") != "keep.txt" || strings.Join(deleted, "|") != "drop.txt" {
+			t.Errorf("%s: changed %q deleted %q", b, files, deleted)
+		}
+	}
+	g(t, d, "rm", "-q", "--cached", "keep.txt")
+	g(t, d, "add", "keep.txt")
+	g(t, d, "rm", "-q", "drop.txt")
+	files, deleted, err := ChangedAndDeleted(d, Staged)
+	if err != nil || strings.Join(files, "|") != "keep.txt" || strings.Join(deleted, "|") != "drop.txt" {
+		t.Errorf("staged: changed %q deleted %q (%v)", files, deleted, err)
+	}
+	if only, _ := Changed(d, Staged); strings.Join(only, "|") != "keep.txt" {
+		t.Errorf("Changed still lists only what exists: %q", only)
+	}
+}

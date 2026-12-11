@@ -75,8 +75,8 @@ the setup defaults), and intercepts declared scripts with the config of the repo
 command it runs, so a `bmax` binary started inside a script works on its own working directory. For the same reason `bmax` removes the repository-local git variables (`git rev-parse --local-env-vars`: `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_COMMON_DIR`, ...) that a git hook exports: a script that runs `git init`, `git config` or `git commit` in another directory must not act on the repository being committed or pushed. `bmax`'s own git calls keep the inherited environment, and the script still runs in the repository root. A script that needs the index of the commit (a scanner of the staged content) reads it from `BMAX_GIT_INDEX_FILE`, the absolute path of the index bmax's git calls use: the hook's `GIT_INDEX_FILE` made absolute (`git commit -a` and `git commit <paths>` hand over a temporary `index.lock`), else the default index of the work tree.
 
 ```
-make -C cli/bmax dist VERSION=0.6.0     # dist/bmax-<os>-<arch> and dist/SHA256SUMS, byte-identical on a rebuild
-make -C cli/bmax lock VERSION=0.6.0     # prints a bmax.lock from dist/SHA256SUMS
+make -C cli/bmax dist VERSION=0.6.1     # dist/bmax-<os>-<arch> and dist/SHA256SUMS, byte-identical on a rebuild
+make -C cli/bmax lock VERSION=0.6.1     # prints a bmax.lock from dist/SHA256SUMS
 ```
 
 Releases are tags `cli/bmax/vX.Y.Z` (pre-releases `-rc.N`) pushed by the owner;
@@ -85,9 +85,10 @@ Releases are tags `cli/bmax/vX.Y.Z` (pre-releases `-rc.N`) pushed by the owner;
 ## Result reuse
 
 A gate does not run a script again on the exact same state. A script's **key** is the sha256 of the bmax version, the OS and
-architecture, HEAD, a digest of the index (`git ls-files -s`), the work tree (the diff against HEAD plus the content hash of
-every untracked file, and of every file flagged skip-worktree or assume-unchanged; before the first commit also the diff of the
-index against the work tree), the base commit of the gate's `changes` (a ref in `BMAX_GUARD_BASE` counts as the commit it
+architecture, HEAD, a digest of the index (`git ls-files -s -v`), the work tree (every record of one `git status --porcelain=v2`
+with its full object names, plus the content hash of every path whose work-tree copy git does not name: unstaged and untracked
+files, conflicted paths, and every file flagged skip-worktree or assume-unchanged; a symlink counts by its target text), the
+base commit of the gate's `changes` (a ref in `BMAX_GUARD_BASE` counts as the commit it
 resolves to), the resolved script configuration, the files the script
 receives, and the path, size and mtime of every `requires:` binary as `PATH` resolves it. A PASS is recorded in
 `.agents/run/reuse.json` (and the key in the run's `meta.json`); any gate, from the Stop hook, the git hooks or `bmax gate`,
@@ -110,7 +111,8 @@ the key.
   to ten of the changed paths: `warning: the gate changed the tree: <paths> - add build outputs to .gitignore, or make the
   script not write`.
 - The Stop hook skips when every script of the `fast` gate would be reused, so a gate the agent ran just before stopping is
-  not run a second time. A `pre-push` after `bmax gate slow` also reuses each script that can be reused; the gate itself
+  not run a second time. It answers that under the gate lock and, when the gate must run, runs it on the same state before
+  releasing the lock: a Stop that comes while another gate runs waits for it (up to 30 s). A `pre-push` after `bmax gate slow` also reuses each script that can be reused; the gate itself
   still runs (a gate run is created, and `merge-check` and `branch-name`, which are never reused, execute again).
 - Evidence pruning keeps the run behind the newest stored PASS of each script and gate. `.agents/run/reuse.json` is among the
   protected files: a forged entry would also need a run directory with a matching `meta.json`.

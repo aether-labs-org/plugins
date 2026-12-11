@@ -1,0 +1,75 @@
+# bmax.yml for a Maven project (Java, Spring Boot). Same gates as bmax-jvm.yml (the Gradle one); the commands, the report paths
+# and the notes on Maven are in references/stack-jvm.md. Replace what does not fit, then run `sh .agents/bin/bmax validate`.
+# Needs a bmax that runs a `files:` script with `pass_files: false` after a file was only deleted (0.6.1 or newer): with an
+# older one, deleting a class that another still uses skips the compile and the gate passes. Maven prints every compile error
+# twice, so a failing compile lists each one twice; the verdict is the exit code.
+# `./mvnw` costs about 105 more processes per call than `mvn` under Git Bash on Windows: with `mvn` on the PATH, write `mvn` in
+# the three Maven scripts (see stack-jvm.md for what that costs).
+version: 1
+guides: [AGENTS.md, CLAUDE.md, docs/review.md]
+githooks: { mode: native, pre-commit: commit, pre-push: slow, commit-msg: commit-message }
+scripts:
+  compile:
+    run: ./mvnw -B -q test-compile
+    pass_files: false
+    # compile and lint run only when a Java source, a pom or Maven's own configuration changed, not for a turn that touched docs
+    # (7.3 s against 25 ms). Never put `files:` on guard, secrets, secrets-staged or the slow gate's test: resources, migrations
+    # and configuration change test results (references/gates.md, "Skipping a script by files:"). Add the inputs of every code
+    # generator the pom runs (an OpenAPI spec, *.proto, *.xsd, *.avsc, *.g4, jOOQ's schema): they change the generated sources.
+    files: "{**/*.java,**/pom.xml,.mvn/**,**/lombok.config}"
+    format: errorformat
+    pattern: '^\[(?P<severity>ERROR|WARNING)\] (?P<file>(?:[A-Za-z]:)?[^:\[\]]+\.java):\[(?P<line>\d+)(?:,(?P<col>\d+))?\] (?P<message>.*)$'
+    class: correctness
+    config: [.mvn/maven.config, .mvn/jvm.config]   # a flag there (-Dmaven.compiler.failOnError=false) changes the verdict: the guard watches them
+    requires: [java]
+  lint:
+    # checkstyle:check fails only on severity error by default, and google_checks.xml reports warnings: the property makes them fail.
+    # checkstyle:checkstyle (the report goal) always exits 0. A failOnViolation or violationSeverity in the pom overrides the property.
+    run: ./mvnw -B -q checkstyle:check -Dcheckstyle.violationSeverity=warning
+    pass_files: false
+    # the Checkstyle configuration is an input, and the plugin also checks the resources' *.properties by default (includeResources)
+    files: "{**/*.java,**/*.properties,**/pom.xml,.mvn/**,config/checkstyle/**,**/checkstyle*.xml}"
+    format: checkstyle
+    reports: "target/checkstyle-result.xml"
+    class: heuristic
+    config: [config/checkstyle/checkstyle.xml, .mvn/maven.config, .mvn/jvm.config]   # the path of your Checkstyle configuration; a file that does not exist is accepted
+    guidance: Fix the finding; do not add a suppression to silence it.
+    requires: [java]
+    # baseline: .agents/baselines/lint.tsv   # add when the repository already has findings (bmax measure lint)
+  test:
+    # Spring Boot: one test context per distinct configuration; tests that read a git-ignored file (application-local.yml, a local environment file) or
+    # use Testcontainers (add requires: [docker]) must not reuse a PASS: add `reuse: false` to this script. Failsafe integration
+    # tests run in `verify`, not `test`: see stack-jvm.md ("Failsafe") for the one script that covers both.
+    run: ./mvnw -B test -Dsurefire.rerunFailingTestsCount=1
+    pass_files: false
+    format: junit
+    reports: "target/surefire-reports/TEST-*.xml"
+    class: correctness
+    timeout: 15m
+    retries: 0   # a deterministic failure must not run the whole suite twice; the flag above reruns only a failing test
+    config: [.mvn/maven.config, .mvn/jvm.config]   # -Dmaven.test.failure.ignore=true there turns every failing test into a PASS
+    requires: [java]
+    guidance: Read the failing assertion. Do not change the expectation to the new value without an ADR.
+  secrets:
+    run: gitleaks git --pre-commit --no-banner --redact --report-format sarif --report-path {report}
+    format: sarif
+    reports: "{report}"
+    class: security
+    requires: [gitleaks]
+    config: [.gitleaks.toml]   # extra rules and real exceptions only: the git modes read what git tracks or stages, never ignored files
+  secrets-staged:
+    run: GIT_INDEX_FILE="$BMAX_GIT_INDEX_FILE" gitleaks git --staged --no-banner --redact --report-format sarif --report-path {report}
+    format: sarif
+    reports: "{report}"
+    class: security
+    requires: [gitleaks]
+    config: [.gitleaks.toml]
+  memory: { builtin: memory, class: correctness }
+  merge-check: { builtin: merge-check }
+  commit-message:
+    builtin: commit-message
+    with: { pattern: '^(feat|fix|docs|refactor|test|chore|perf|build|ci)(\(.+\))?!?: .+' }
+gates:
+  fast: { scripts: [guard, secrets, compile, lint], changes: worktree, ceiling: 60s }
+  commit: { scripts: [guard, secrets-staged, memory, lint], changes: staged, ceiling: 60s }
+  slow: { scripts: [guard, test, merge-check], changes: branch, ceiling: 15m }
