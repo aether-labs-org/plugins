@@ -305,3 +305,15 @@ failure-ignore flag is caught by the guard; a slow gate after the commit is reus
 **Release dependency.** `templates/bmax-maven.yml` needs the deleted-file rule: it must not reach `main` pinned to bmax
 0.6.0. The release follows the 0.6.0 path: tag `cli/bmax/v0.6.1` on this branch, pin it in both locks (protected files,
 confirmed by the human), then merge.
+Done: 0.6.1 is tagged on 98b0389 and pinned in both locks.
+
+**Independent review of this part.** No blocker and no defect in the 0.6.1 deleted-file rule. One minor bmax finding is fixed
+for the next release, with a failing test first: on the staged base, the original path of a rename made only in the work tree
+(`git add -N`) counted as deleted, so a `files:` script could run when the commit had removed nothing. It erred on the safe
+side. The template and reference findings are fixed in the plugin:
+- the compile glob takes `lombok.config`, and the template and `gates.md` name the code-generator inputs to add;
+- the lint glob takes `**/*.properties`, because Checkstyle checks resources by default;
+- the Maven pattern is Java only, since kotlin-maven-plugin prints another shape;
+- the stale-class note in `stack-jvm.md` is limited to `useIncrementalCompilation=false`;
+- execution-level Checkstyle configuration is documented;
+- the Windows `mvnw` note no longer points at a script that exists only in this repository.
