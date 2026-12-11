@@ -455,3 +455,64 @@ func TestStatusEqualsCaptureStatus(t *testing.T) {
 		t.Fatalf("Status %q\nCapture %q", status, st.Status)
 	}
 }
+
+// The deleted paths of a capture come from the same status (and, on a branch, the same diff) as the changed files;
+// they must be the ones scope.ChangedAndDeleted finds with its own passes, for every base.
+func TestCaptureDeletedMatchesScope(t *testing.T) {
+	d := repo(t)
+	write(t, d, "gone.txt", "g\n")
+	git(t, d, "add", "-A")
+	git(t, d, "commit", "-q", "-m", "base")
+	git(t, d, "update-ref", "refs/remotes/origin/HEAD", "HEAD")
+	git(t, d, "rm", "-q", "gone.txt")
+	git(t, d, "commit", "-q", "-m", "drop")
+	busy(t, d)
+	for _, b := range []scope.Base{scope.Worktree, scope.Staged, scope.Branch} {
+		files, want, err := scope.ChangedAndDeleted(d, b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st, err := tree.Capture(d, b, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(st.Changed, files) {
+			t.Errorf("%s: Capture changed %q, scope %q", b, st.Changed, files)
+		}
+		if len(want) == 0 {
+			t.Errorf("%s: the tree deletes files, scope found none", b)
+		}
+		// on a branch the status also names the files added since the base and deleted again (one more path, as
+		// with Changed); every other base must agree exactly
+		if b == scope.Branch {
+			for _, w := range want {
+				if !strings.Contains("|"+strings.Join(st.Deleted, "|")+"|", "|"+w+"|") {
+					t.Errorf("%s: Capture deleted %q misses %q", b, st.Deleted, w)
+				}
+			}
+		} else if !reflect.DeepEqual(st.Deleted, want) {
+			t.Errorf("%s: Capture deleted %q, scope %q", b, st.Deleted, want)
+		}
+	}
+	st, _ := tree.Capture(d, scope.Branch, false)
+	if got := strings.Join(st.Deleted, "|"); !strings.Contains(got, "gone.txt") || !strings.Contains(got, "f.txt") {
+		t.Errorf("branch deletions %q: want gone.txt (committed since the base) and f.txt (renamed away)", got)
+	}
+}
+
+// A path deleted from the index and recreated, untracked, is not a staged change, and not a deletion either.
+func TestStagedDeletionThatIsRecreatedIsNeither(t *testing.T) {
+	d := repo(t)
+	write(t, d, "x.txt", "1\n")
+	git(t, d, "add", "-A")
+	git(t, d, "commit", "-q", "-m", "x")
+	git(t, d, "rm", "-q", "--cached", "x.txt")
+	st, err := tree.Capture(d, scope.Staged, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, deleted, _ := scope.ChangedAndDeleted(d, scope.Staged)
+	if len(st.Changed)+len(st.Deleted)+len(files)+len(deleted) != 0 {
+		t.Fatalf("Capture %q / %q, scope %q / %q: want none", st.Changed, st.Deleted, files, deleted)
+	}
+}

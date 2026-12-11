@@ -76,10 +76,56 @@ func existing(root string, files []string) []string {
 	return out
 }
 
+// Partition splits paths into those present in the work tree and those that are not (deleted), each sorted and
+// without duplicates.
+func Partition(root string, files []string) (present, deleted []string) {
+	for _, f := range normalize(append([]string(nil), files...)) {
+		if _, err := os.Lstat(root + "/" + f); err == nil {
+			present = append(present, f)
+		} else {
+			deleted = append(deleted, f)
+		}
+	}
+	return present, deleted
+}
+
+// Gone keeps the paths that are not in the work tree, sorted and without duplicates.
+func Gone(root string, files []string) []string {
+	_, deleted := Partition(root, files)
+	return deleted
+}
+
+// Union is the sorted, duplicate-free union of two path lists.
+func Union(a, b []string) []string {
+	return normalize(append(append(make([]string, 0, len(a)+len(b)), a...), b...))
+}
+
+// SplitNameStatus reads the output of `git diff --name-status -z --no-renames`: the paths the diff reports as
+// deleted, and every other path.
+func SplitNameStatus(out []byte) (kept, deleted []string) {
+	f := split(out)
+	for i := 0; i+1 < len(f); i += 2 {
+		if f[i] == "D" {
+			deleted = append(deleted, f[i+1])
+		} else {
+			kept = append(kept, f[i+1])
+		}
+	}
+	return kept, deleted
+}
+
 // Changed lists the files changed under b: repo-relative, slash-separated,
 // sorted, without duplicates, without deleted files.
 func Changed(root string, b Base) ([]string, error) {
-	var all []string
+	files, _, err := ChangedAndDeleted(root, b)
+	return files, err
+}
+
+// ChangedAndDeleted is Changed plus the paths a change under b removed from the work tree (deleted, or renamed
+// away), sorted and without duplicates. Both come from the same git calls: the diffs name the status of each path
+// (--name-status) instead of dropping the deleted ones (--diff-filter=d).
+func ChangedAndDeleted(root string, b Base) (files, deleted []string, err error) {
+	var all, gone []string
 	add := func(args ...string) error {
 		out, err := git(root, args...)
 		if err != nil {
@@ -89,40 +135,46 @@ func Changed(root string, b Base) ([]string, error) {
 		return nil
 	}
 	diff := func(extra ...string) error {
-		args := append([]string{"diff", "--name-only", "-z", "--no-renames", "--diff-filter=d"}, extra...)
-		return add(args...)
+		out, err := git(root, append([]string{"diff", "--name-status", "-z", "--no-renames"}, extra...)...)
+		if err != nil {
+			return err
+		}
+		kept, dels := SplitNameStatus(out)
+		all, gone = append(all, kept...), append(gone, dels...)
+		return nil
 	}
 	untracked := func() error { return add("ls-files", "-z", "--others", "--exclude-standard") }
 
 	switch b {
 	case Staged:
 		if err := diff("--cached"); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	case Worktree, Branch:
 		base := "HEAD"
 		if b == Branch {
 			bb, err := BranchBase(root)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			base = bb
 		}
 		if base == "" || (base == "HEAD" && !hasHead(root)) {
 			// unborn HEAD: everything in the index or untracked counts
 			if err := add("ls-files", "-z", "--cached"); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 		} else if err := diff(base); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if err := untracked(); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	default:
-		return nil, fmt.Errorf("unknown change base %q", b)
+		return nil, nil, fmt.Errorf("unknown change base %q", b)
 	}
-	return normalize(existing(root, all)), nil
+	files, missing := Partition(root, all)
+	return files, Gone(root, append(missing, gone...)), nil
 }
 
 // BranchBase is the commit a branch gate compares with: BMAX_GUARD_BASE, else

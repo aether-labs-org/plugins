@@ -49,6 +49,7 @@ type statusRec struct {
 	sub  string // "N..." for a file, "S<c><m><u>" for a submodule
 	raw  string // the record as git printed it
 	path string
+	orig string // of a rename or copy: the original path
 	// Of an ordinary change or a rename ('1', '2'): the mode in HEAD and in the work tree, and the blob id in HEAD.
 	modeHead, modeWork, blobHead string
 }
@@ -119,6 +120,7 @@ func readSnapshot(root string) (snapshot, error) {
 			status.WriteString(fields[i])
 			status.WriteByte(0)
 			rec.raw += "\x00" + fields[i]
+			rec.orig = fields[i]
 		}
 		if ok {
 			snap.recs = append(snap.recs, rec)
@@ -268,6 +270,7 @@ type State struct {
 	// merge-base with origin/HEAD, else HEAD); "" when unborn.
 	BranchBase string
 	Changed    []string // the files scope.Changed(root, b) lists, from the same status; scope.Candidates(root) when all
+	Deleted    []string // the paths the changes removed (deleted, renamed away): with Changed, what a script that receives no files matches files: against
 	Status     string   // Status(root)
 	// IndexFile is the absolute path of the index bmax's own git calls read: the hook's GIT_INDEX_FILE when set
 	// (git commit -a hands over index.lock), else the default index of this work tree. AltIndex is true when the
@@ -358,7 +361,7 @@ func Capture(root string, b scope.Base, all bool) (State, error) {
 	if all {
 		st.Changed, err = scope.Candidates(root)
 	} else {
-		st.Changed, err = changed(root, b, st.Base, snap)
+		st.Changed, st.Deleted, err = changed(root, b, st.Base, snap)
 	}
 	if err != nil {
 		return st, err
@@ -368,22 +371,31 @@ func Capture(root string, b scope.Base, all bool) (State, error) {
 	return st, nil
 }
 
-// changed is scope.Changed computed from a snapshot instead of from more passes over the work tree:
-//   - staged: the paths whose index entry differs from HEAD (deletions dropped);
-//   - worktree: every path the status reports, staged, unstaged or untracked (deleted files dropped);
+// changed is scope.ChangedAndDeleted computed from a snapshot instead of from more passes over the work tree:
+//   - staged: the paths whose index entry differs from HEAD (deletions are listed apart);
+//   - worktree: every path the status reports, staged, unstaged or untracked (deleted files are listed apart);
 //   - branch: the same, plus what changed between the base and HEAD, read from the two commits (no work-tree file is
 //     read). A file changed after the base and restored to its base content in the work tree is listed: a script
 //     sees one file more than a direct diff with the base would give, never one less.
-func changed(root string, b scope.Base, base string, snap snapshot) ([]string, error) {
+//
+// The second result holds the deleted paths: from the records (a deletion, the original path of a rename) and, on a
+// branch, from the same diff that lists the other changes.
+func changed(root string, b scope.Base, base string, snap snapshot) (files, deleted []string, err error) {
 	if b == scope.Branch && base != "" && snap.head == "" {
 		// a branch base before the first commit of this branch (BMAX_GUARD_BASE on an orphan branch): the records
 		// say what differs from nothing, not from the base; rare enough to ask git the long way
-		return scope.Changed(root, b)
+		return scope.ChangedAndDeleted(root, b)
 	}
-	var files []string
+	var gone []string
 	for _, rc := range snap.recs {
+		if rc.kind == '2' && rc.orig != "" {
+			gone = append(gone, rc.orig)
+		}
 		if b == scope.Staged {
 			stagedDeletion := rc.x == 'D' && rc.kind != 'u'
+			if stagedDeletion {
+				gone = append(gone, rc.path)
+			}
 			if rc.kind == '?' || rc.x == '.' || stagedDeletion {
 				continue
 			}
@@ -395,17 +407,15 @@ func changed(root string, b scope.Base, base string, snap snapshot) ([]string, e
 		files = append(files, rc.path)
 	}
 	if b == scope.Branch && base != "" && base != snap.head {
-		out, err := git(root, "diff", "--name-only", "-z", "--no-renames", "--diff-filter=d", base, snap.head)
+		out, err := git(root, "diff", "--name-status", "-z", "--no-renames", base, snap.head)
 		if err != nil {
-			return nil, fmt.Errorf("git diff %s %s: %w", base, snap.head, err)
+			return nil, nil, fmt.Errorf("git diff %s %s: %w", base, snap.head, err)
 		}
-		for _, p := range strings.Split(string(out), "\x00") {
-			if p != "" {
-				files = append(files, p)
-			}
-		}
+		kept, dels := scope.SplitNameStatus(out)
+		files, gone = append(files, kept...), append(gone, dels...)
 	}
-	return scope.Clean(root, files), nil
+	files, missing := scope.Partition(root, files)
+	return files, scope.Gone(root, append(missing, gone...)), nil
 }
 
 // sameAsHead reports whether the work-tree file of an ordinary change record holds what HEAD holds (same blob, same

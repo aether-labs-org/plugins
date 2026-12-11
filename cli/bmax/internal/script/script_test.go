@@ -13,6 +13,7 @@ import (
 	"github.com/aether-labs-org/plugins/cli/bmax/internal/config"
 	"github.com/aether-labs-org/plugins/cli/bmax/internal/result"
 	"github.com/aether-labs-org/plugins/cli/bmax/internal/scope"
+	"github.com/aether-labs-org/plugins/cli/bmax/internal/tree"
 )
 
 func git(t *testing.T, dir string, args ...string) {
@@ -605,4 +606,100 @@ func TestAllInAGreenfieldRepository(t *testing.T) {
 	if r := runScript(t, e, "lint"); r.Status != result.Pass {
 		t.Fatalf("%s: %s", r.Status, r.Summary)
 	}
+}
+
+// A deleted file counts for a script that receives no files: `files:` selects when the script runs, and a deletion
+// can break the build (a caller of the deleted class). A script that receives files has nothing to receive.
+func TestDeletedFileCountsWhenNoFilesArePassed(t *testing.T) {
+	const noFiles = "version: 1\nscripts:\n  compile: { run: \"echo args: $#\", files: \"*.java\", pass_files: false }\n"
+	const withFiles = "version: 1\nscripts:\n  lint: { run: \"echo args: $#\", files: \"*.java\" }\n"
+	seed := func(t *testing.T, yml string) (Exec, string) {
+		e, d := newExec(t, yml)
+		write(t, d, "src/A.java", "class A {}")
+		write(t, d, "src/B.java", "class B { A a; }")
+		write(t, d, "README.md", "x")
+		git(t, d, "add", "-A")
+		git(t, d, "commit", "-q", "-m", "sources")
+		return e, d
+	}
+	deletions := map[string]func(t *testing.T, d string) scope.Base{
+		"unstaged": func(t *testing.T, d string) scope.Base {
+			os.Remove(filepath.Join(d, "src/A.java"))
+			return scope.Worktree
+		},
+		"staged": func(t *testing.T, d string) scope.Base {
+			git(t, d, "rm", "-q", "src/A.java")
+			return scope.Staged
+		},
+		"staged, seen from the work tree": func(t *testing.T, d string) scope.Base {
+			git(t, d, "rm", "-q", "src/A.java")
+			return scope.Worktree
+		},
+		"branch base": func(t *testing.T, d string) scope.Base {
+			base := strings.TrimSpace(gitOut(t, d, "rev-parse", "HEAD"))
+			t.Setenv("BMAX_GUARD_BASE", base)
+			git(t, d, "rm", "-q", "src/A.java")
+			git(t, d, "commit", "-q", "-m", "delete A")
+			return scope.Branch
+		},
+		"renamed away": func(t *testing.T, d string) scope.Base {
+			git(t, d, "mv", "src/A.java", "src/A.txt")
+			return scope.Worktree
+		},
+	}
+	for name, del := range deletions {
+		for _, captured := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/captured=%v", name, captured), func(t *testing.T) {
+				e, d := seed(t, noFiles)
+				e.Changes = del(t, d)
+				if captured {
+					st, err := tree.Capture(d, e.Changes, false)
+					if err != nil {
+						t.Fatal(err)
+					}
+					e.State = &st
+				}
+				r := runScript(t, e, "compile")
+				if r.Status != result.Pass || !strings.Contains(logOf(t, d, r), "args: 0") {
+					t.Fatalf("a deletion alone gives %s %q, want PASS with the command run", r.Status, r.Summary)
+				}
+
+				// a script that receives files keeps today's rule: nothing left to lint, so it skips
+				e2, d2 := seed(t, withFiles)
+				e2.Changes = del(t, d2)
+				if captured {
+					st, err := tree.Capture(d2, e2.Changes, false)
+					if err != nil {
+						t.Fatal(err)
+					}
+					e2.State = &st
+				}
+				if r := runScript(t, e2, "lint"); r.Status != result.Skip || r.Summary != "no changed files in scope" {
+					t.Fatalf("passing files: %s %q, want SKIP", r.Status, r.Summary)
+				}
+			})
+		}
+	}
+}
+
+func TestDeletedFileOutsideTheGlobStillSkips(t *testing.T) {
+	e, d := newExec(t, "version: 1\nscripts:\n  compile: { run: \"true\", files: \"*.java\", pass_files: false }\n")
+	write(t, d, "README.md", "x")
+	git(t, d, "add", "-A")
+	git(t, d, "commit", "-q", "-m", "readme")
+	os.Remove(filepath.Join(d, "README.md"))
+	if r := runScript(t, e, "compile"); r.Status != result.Skip {
+		t.Fatalf("%s %q, want SKIP", r.Status, r.Summary)
+	}
+}
+
+func gitOut(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("git %v: %v", args, err)
+	}
+	return string(out)
 }
