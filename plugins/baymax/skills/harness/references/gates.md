@@ -146,7 +146,9 @@ for a turn that touched only docs, and 25 ms with `files:`) and the risk: a scri
   test results without touching a source file.
 - **Put the build and tool configuration in the glob**, not only the sources: `pom.xml` and `.mvn/**`, `build.gradle*` and
   `gradle.properties`, `tsconfig*.json`, `package.json`, `pyproject.toml`, and the linter's own configuration file. A change there
-  alters the verdict without touching a source file.
+  alters the verdict without touching a source file. So do the inputs of a code generator (an OpenAPI spec, `*.proto`, `*.xsd`,
+  `*.avsc`, `*.g4`, jOOQ's schema, `lombok.config`), which change the generated sources, and the other files the tool reads
+  (Checkstyle in Maven also checks the resources' `*.properties`).
 - **A deletion counts when the script is handed no files** (`pass_files: false`, as for a compile or a type check): deleting a
   class that another one still uses runs the script, which then fails. A script that receives the files (a per-file linter)
   does not run after a deletion alone, because it would receive an empty list. This needs a bmax that has the rule (0.6.1 or

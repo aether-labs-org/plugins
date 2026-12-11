@@ -14,10 +14,11 @@ scripts:
     pass_files: false
     # compile and lint run only when a Java source, a pom or Maven's own configuration changed, not for a turn that touched docs
     # (7.3 s against 25 ms). Never put `files:` on guard, secrets, secrets-staged or the slow gate's test: resources, migrations
-    # and configuration change test results (references/gates.md, "Skipping a script by files:").
-    files: "{**/*.java,**/pom.xml,.mvn/**}"
+    # and configuration change test results (references/gates.md, "Skipping a script by files:"). Add the inputs of every code
+    # generator the pom runs (an OpenAPI spec, *.proto, *.xsd, *.avsc, *.g4, jOOQ's schema): they change the generated sources.
+    files: "{**/*.java,**/pom.xml,.mvn/**,**/lombok.config}"
     format: errorformat
-    pattern: '^\[(?P<severity>ERROR|WARNING)\] (?P<file>(?:[A-Za-z]:)?[^:\[\]]+\.(?:java|kt)):\[(?P<line>\d+)(?:,(?P<col>\d+))?\] (?P<message>.*)$'
+    pattern: '^\[(?P<severity>ERROR|WARNING)\] (?P<file>(?:[A-Za-z]:)?[^:\[\]]+\.java):\[(?P<line>\d+)(?:,(?P<col>\d+))?\] (?P<message>.*)$'
     class: correctness
     config: [.mvn/maven.config, .mvn/jvm.config]   # a flag there (-Dmaven.compiler.failOnError=false) changes the verdict: the guard watches them
     requires: [java]
@@ -26,7 +27,8 @@ scripts:
     # checkstyle:checkstyle (the report goal) always exits 0. A failOnViolation or violationSeverity in the pom overrides the property.
     run: ./mvnw -B -q checkstyle:check -Dcheckstyle.violationSeverity=warning
     pass_files: false
-    files: "{**/*.java,**/pom.xml,.mvn/**,config/checkstyle/**,**/checkstyle*.xml}"   # the Checkstyle configuration is an input
+    # the Checkstyle configuration is an input, and the plugin also checks the resources' *.properties by default (includeResources)
+    files: "{**/*.java,**/*.properties,**/pom.xml,.mvn/**,config/checkstyle/**,**/checkstyle*.xml}"
     format: checkstyle
     reports: "target/checkstyle-result.xml"
     class: heuristic

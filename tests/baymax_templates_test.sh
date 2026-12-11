@@ -138,6 +138,8 @@ for name, b in (("compile", compile_), ("lint", lint)):
     g = field(name, "files")
     assert g and "**/*.java" in g and "pom.xml" in g and ".mvn/**" in g, name + " files: sources, pom, .mvn"
 assert "checkstyle" in field("lint", "files"), "lint files: includes the Checkstyle configuration"
+assert "**/lombok.config" in field("compile", "files"), "compile files: includes lombok.config, an input of the generated code"
+assert "**/*.properties" in field("lint", "files"), "lint files: includes the resources Checkstyle checks by default"
 for name in ("test", "secrets", "secrets-staged", "memory", "merge-check", "commit-message"):
     m = re.search(r"^  " + name + r":(.*\n(?:    .*\n)*)", t, re.M)
     assert m and not re.search(r"^\s+files:", m.group(1), re.M), name + " has no files:"
