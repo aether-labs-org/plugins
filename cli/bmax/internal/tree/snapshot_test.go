@@ -500,6 +500,40 @@ func TestCaptureDeletedMatchesScope(t *testing.T) {
 	}
 }
 
+// A rename that only the work tree made (git add -N on the new path) is no staged deletion: the commit still holds the
+// original path. The work tree, though, removed it.
+func TestWorktreeOnlyRenameIsNoStagedDeletion(t *testing.T) {
+	d := repo(t)
+	write(t, d, "old.txt", "one\ntwo\nthree\n")
+	git(t, d, "add", "-A")
+	git(t, d, "commit", "-q", "-m", "old")
+	if err := os.Rename(filepath.Join(d, "old.txt"), filepath.Join(d, "new.txt")); err != nil {
+		t.Fatal(err)
+	}
+	git(t, d, "add", "-N", "new.txt")
+	status := exec.Command("git", "status", "--porcelain=v2", "-z")
+	status.Dir = d
+	if out, err := status.Output(); err != nil || !strings.HasPrefix(string(out), "2 .R ") {
+		t.Fatalf("setup: want a work-tree rename record, status %q (%v)", out, err)
+	}
+	for _, b := range []scope.Base{scope.Staged, scope.Worktree} {
+		files, deleted, err := scope.ChangedAndDeleted(d, b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st, err := tree.Capture(d, b, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(st.Changed, files) || !reflect.DeepEqual(st.Deleted, deleted) {
+			t.Errorf("%s: Capture %q / %q, scope %q / %q", b, st.Changed, st.Deleted, files, deleted)
+		}
+	}
+	if st, _ := tree.Capture(d, scope.Worktree, false); strings.Join(st.Deleted, "|") != "old.txt" {
+		t.Errorf("worktree deletions %q: want old.txt", st.Deleted)
+	}
+}
+
 // A path deleted from the index and recreated, untracked, is not a staged change, and not a deletion either.
 func TestStagedDeletionThatIsRecreatedIsNeither(t *testing.T) {
 	d := repo(t)

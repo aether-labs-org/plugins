@@ -270,7 +270,7 @@ type State struct {
 	// merge-base with origin/HEAD, else HEAD); "" when unborn.
 	BranchBase string
 	Changed    []string // the files scope.Changed(root, b) lists, from the same status; scope.Candidates(root) when all
-	Deleted    []string // the paths the changes removed (deleted, renamed away): with Changed, what a script that receives no files matches files: against
+	Deleted    []string // the changed paths absent from the work tree (deleted, renamed away, or outside a sparse checkout): with Changed, what a script that receives no files matches files: against
 	Status     string   // Status(root)
 	// IndexFile is the absolute path of the index bmax's own git calls read: the hook's GIT_INDEX_FILE when set
 	// (git commit -a hands over index.lock), else the default index of this work tree. AltIndex is true when the
@@ -388,7 +388,9 @@ func changed(root string, b scope.Base, base string, snap snapshot) (files, dele
 	}
 	var gone []string
 	for _, rc := range snap.recs {
-		if rc.kind == '2' && rc.orig != "" {
+		if rc.kind == '2' && rc.orig != "" && (b != scope.Staged || rc.x == 'R') {
+			// the original path of a rename; on the staged base only of one the index holds (a rename in the work
+			// tree alone, git add -N, leaves the original in the commit)
 			gone = append(gone, rc.orig)
 		}
 		if b == scope.Staged {
