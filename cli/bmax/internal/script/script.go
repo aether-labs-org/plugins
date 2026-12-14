@@ -554,6 +554,10 @@ func (e Exec) interpret(s config.Script, a *attemptOut, res *result.Result) {
 				return
 			}
 			findings, parsed = f, ok
+			if s.Format == "errorformat" {
+				// console output can restate its errors in a summary (Maven prints each one twice): count each once
+				findings = format.CollapseRepeats(findings)
+			}
 		}
 	}
 	for i := range findings {

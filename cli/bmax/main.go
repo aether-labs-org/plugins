@@ -7,7 +7,7 @@ import (
 	"github.com/aether-labs-org/plugins/cli/bmax/internal/cli"
 )
 
-var version = "0.6.1-dev"
+var version = "0.6.2-dev"
 
 func main() {
 	cli.Version = version

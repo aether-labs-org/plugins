@@ -571,6 +571,50 @@ func TestRsyncAndRecursiveCopiesDenied(t *testing.T) {
 	}
 }
 
+// A command that several scripts run (the Maven template's compile, lint and test all run ./mvnw) is denied naming
+// every one of them, with its command, and how to add arguments: naming only the first sent an agent that wanted one
+// test class to the compile script.
+func TestInterceptionNamesEveryScriptOfTheCommand(t *testing.T) {
+	d, _ := project(t)
+	y := strings.Replace(bmaxYML, `  test: { run: "./gradlew test" }`, `  compile: { run: "./mvnw -B -q test-compile" }
+  lint: { run: "./mvnw -B -q checkstyle:check" }
+  test: { run: "./mvnw -B test" }
+  site: { run: "./mvnw -B\n  site" }
+  verify: { run: "./mvnw -B verify -Dx=`+"`y`"+`" }`, 1)
+	write(t, d, ".agents/bmax.yml", y)
+	cfg, err := config.LoadValid(d, builtin.Default().Validator())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec := PreToolUse(d, cfg, Payload{Tool: "Bash", Command: "./mvnw -Dtest=FooTest test", Cwd: d}, false)
+	if dec.Kind != "deny" {
+		t.Fatalf("%+v", dec)
+	}
+	for _, want := range []string{
+		`"compile" (` + "`./mvnw -B -q test-compile`)", `"lint" (` + "`./mvnw -B -q checkstyle:check`)",
+		`"test" (` + "`./mvnw -B test`)", "sh .agents/bin/bmax run <script>`",
+		"`sh .agents/bin/bmax run <script> -- <args>` appends the arguments to the end of its `run:` command",
+		"do not pipe its output", "sh .agents/bin/bmax run -- <command>",
+		// a command on several lines reads as one; one with a backtick would break the code span, so it is left out
+		`"site" (` + "`./mvnw -B site`)", `and "verify". Run`,
+	} {
+		if !strings.Contains(dec.Reason, want) {
+			t.Errorf("reason lacks %q:\n%s", want, dec.Reason)
+		}
+	}
+	// in name order
+	if c, l, s := strings.Index(dec.Reason, `"compile"`), strings.Index(dec.Reason, `"lint"`), strings.Index(dec.Reason, `"test"`); !(c < l && l < s) {
+		t.Errorf("scripts out of name order:\n%s", dec.Reason)
+	}
+	// one script: its name, as before, and how to add arguments to it
+	d, cfg = project(t)
+	dec = PreToolUse(d, cfg, Payload{Tool: "Bash", Command: "./gradlew test --tests FooTest", Cwd: d}, false)
+	if dec.Kind != "deny" || !strings.Contains(dec.Reason, "Run `sh .agents/bin/bmax run test`") ||
+		!strings.Contains(dec.Reason, "`sh .agents/bin/bmax run test -- <args>` appends the arguments to the end of its `run:` command") {
+		t.Errorf("%+v", dec)
+	}
+}
+
 func TestInterceptionThroughJSLaunchers(t *testing.T) {
 	d, _ := project(t)
 	y := strings.Replace(bmaxYML, `test: { run: "./gradlew test" }`, `test: { run: "npx vitest run --reporter=junit" }`, 1)
